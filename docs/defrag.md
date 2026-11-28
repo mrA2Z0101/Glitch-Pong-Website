@@ -101,6 +101,28 @@ A row with a bad sector in it doesn't clear when it fills. It empties, and the b
 
 When the six are done THE EYE leaves, Heat drops to 40%, and it pays 1,000 points, plus 1,000 more for a **staring contest**: all six blocked. The first visit in a sector pays 10 coins.
 
+## Difficulty, achievements and the first run
+
+These come from the arcade's shared [cabinet kit](cabinet-kit.md).
+
+| | Easy | Medium | Hard |
+|---|---|---|---|
+| Fall speed | 1.4× slower | as made | 1.4× faster |
+| Lock delay | 0.7 s | 0.5 s | 0.4 s |
+| Backups to start | 5 | 3 | 2 |
+| Time between glitches | ×1.45 | as made | ×0.7 |
+| THE EYE's shots | 4 | 6 | 8 |
+| Heat drained by a piece that clears nothing | ×1.5 | as made | ×0.7 |
+| Score | ×0.75 | ×1 | ×1.5 |
+
+Coins are the same on all three. Play asks which one; the last choice is remembered. The bot restores the drive on Hard, and a test checks it.
+
+**Achievements**: 18, two of them secret, paying 2 to 15 coins each (`ACHIEVEMENTS` in `rules.js`). They count across runs, so most can be worked toward slowly, and they unlock mid-run.
+
+**The first run** on Easy or Medium is a lesson: one step at a time, each up until you have done it. Move, turn, drop, clear a row, hold, the glitch step, Heat, and the first glitch warning. It ends when sector 1 clears.
+
+**What it keeps** shows the best score on each difficulty and every count the achievements read.
+
 ## The ten sectors
 
 Each sector is one of Glitch Pong's arenas, with that arena's one rule, colour and music. A sector clears when enough rows have gone: 9 in the first, one more each sector, 18 in the tenth. The well starts empty in each. Pieces fall faster every sector.
@@ -190,3 +212,6 @@ The bot never tops out. It never panics, it sees the whole well, and it is not r
 | The colours of a sector | `TINT` and `ACCENT` in `game.js` |
 | Music | `MUSIC` in `audio.js` |
 | What is said | `voice.js` |
+| What a difficulty changes | `DIFFICULTY` in `rules.js` |
+| Achievements | `ACHIEVEMENTS` and `achievementStats` in `rules.js` |
+| The lesson | `TUTOR_STEPS` in `game.js` |
