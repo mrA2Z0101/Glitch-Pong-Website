@@ -121,6 +121,14 @@ of Glitch Pong's arenas, and plays that arena's music from `sounds/music`:
 The list is `MUSIC` in `signal/js/audio.js`. The countdown voice is Glitch
 Pong's. Sound effects are synthesized.
 
+## DEFRAG (cabinet 05)
+
+DEFRAG's ten sectors are the same ten arenas as Signal Lost's mazes, in the
+same order, and play the same music (the table above). Its menu plays
+`matrix_music3.mp3` and `in_game_music2.mp3`, and DO NOT BLINK plays while THE
+EYE is looking. The list is `MUSIC` in `defrag/js/audio.js`. The countdown
+voice is Glitch Pong's. Sound effects are synthesized.
+
 ## Glitch Pong arena tracks
 
 Glitch Arena plays the four `in_game_music` tracks. Matrix Mainframe, The

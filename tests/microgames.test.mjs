@@ -12,10 +12,6 @@ const PILOTS = {
     if (!reds.length) return {};
     return { pl: reds[0].col < s.col, pr: reds[0].col > s.col };
   },
-  defrag(s) {
-    const p = s.piece;
-    return { pl: p.kind < p.col, pr: p.kind > p.col, down: p.kind === p.col };
-  },
   // human pace: lines the pointer up, then needs a beat before the next press
   'stack-overflow'(s, g) {
     if (Math.floor(s.ptr) !== s.mark || g.t - (s.botLast || -9) < 0.75) return {};

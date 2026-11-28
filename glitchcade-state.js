@@ -32,14 +32,14 @@ export function todayStr(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-// ── Cabinets 05–10: what each one costs to bring back, and its ROM fragment ──
+// ── Cabinets 06–10: what each one costs to bring back, and its ROM fragment ──
 // `target` is the score that earns the full payout in the 30-second fragment.
-// Two fragments have become whole games and left the list: BLACK-HOLE NEXUS
-// (cabinet 03) and SIGNAL LOST (cabinet 04). Each time, the fragment that had
-// the new game's cabinet moved to the one the old fragment left: SIGNAL LOST
-// went from 03 to 06, and then FIREWALL from 04 to 06 (see sanitizeFloor).
+// Three fragments have become whole games and left the list: BLACK-HOLE NEXUS
+// (cabinet 03), SIGNAL LOST (cabinet 04) and DEFRAG (cabinet 05). The first two
+// times, the fragment that had the new game's cabinet moved to the one the old
+// fragment left: SIGNAL LOST went from 03 to 06, and then FIREWALL from 04 to
+// 06. DEFRAG's fragment was already on its own cabinet (see sanitizeFloor).
 export const FRAGMENTS = {
-  5: { id: 'defrag', title: 'DEFRAG', target: 22 },
   6: { id: 'firewall', title: 'FIREWALL', target: 18 },
   7: { id: 'stack-overflow', title: 'STACK OVERFLOW', target: 18 },
   8: { id: 'packet-hop', title: 'PACKET HOP', target: 7 },
@@ -50,7 +50,7 @@ export const REPAIRABLE_SLOTS = Object.keys(FRAGMENTS).map(Number);
 export const CHIP_PRIZE = 'overclock-chip';
 export const FRAGMENT_SECONDS = 30;
 export const FRAGMENT_DAILY_CAP = 6;      // coins one cabinet pays out per day
-export const BASE_ONLINE = 4;             // Glitch Pong, Breakpoint, Black-Hole Nexus and Signal Lost
+export const BASE_ONLINE = 5;             // Glitch Pong, Breakpoint, Black-Hole Nexus, Signal Lost and DEFRAG
 export const TOTAL_CABINETS = 10;
 
 // Each repair costs a little more than the last one.
@@ -133,7 +133,12 @@ export const DAILY_POOL = [
     { stat: 'sgCoins', goal: 4, label: 'EARN 4 COINS IN SIGNAL LOST' }] },
   { id: 'chase-and-rally', reward: 15, parts: [
     { stat: 'gpWins', goal: 1, label: 'WIN A GLITCH PONG MATCH' },
-    { stat: 'sgCoins', goal: 2, label: 'EARN 2 COINS IN SIGNAL LOST' }] }
+    { stat: 'sgCoins', goal: 2, label: 'EARN 2 COINS IN SIGNAL LOST' }] },
+  { id: 'clean-sweep', reward: 12, parts: [
+    { stat: 'dfCoins', goal: 4, label: 'EARN 4 COINS IN DEFRAG' }] },
+  { id: 'stack-and-chase', reward: 15, parts: [
+    { stat: 'sgCoins', goal: 2, label: 'EARN 2 COINS IN SIGNAL LOST' },
+    { stat: 'dfCoins', goal: 2, label: 'EARN 2 COINS IN DEFRAG' }] }
 ];
 
 export function dailyChallenge(date = todayStr()) {
@@ -143,23 +148,25 @@ export function dailyChallenge(date = todayStr()) {
 
 // The numbers a daily challenge can measure. `wallet` is the coin wallet,
 // `gp` is Glitch Pong's progression record, `floor` is this module's state,
-// `nexus` and `signal` are Black-Hole Nexus's and Signal Lost's records (each
-// counts the coins it has paid). Breakpoint's coins are whatever the wallet
-// earned that nothing else paid out: not a Glitch Pong win (10 each), not the
-// arcade floor itself, not either of those two cabinets.
-export function statSnapshot(wallet, gp, floor, nexus, signal) {
+// `nexus`, `signal` and `defrag` are Black-Hole Nexus's, Signal Lost's and
+// DEFRAG's records (each counts the coins it has paid). Breakpoint's coins are
+// whatever the wallet earned that nothing else paid out: not a Glitch Pong win
+// (10 each), not the arcade floor itself, not any of those three cabinets.
+export function statSnapshot(wallet, gp, floor, nexus, signal, defrag) {
   const w = wallet || {};
   const p = gp || {};
   const f = floor || {};
   const nx = Math.max(0, Math.floor(Number(nexus && nexus.coins) || 0));
   const sg = Math.max(0, Math.floor(Number(signal && signal.coins) || 0));
+  const df = Math.max(0, Math.floor(Number(defrag && defrag.coins) || 0));
   return {
     gpWins: Math.max(0, p.wins || 0),
     gpMatches: Math.max(0, p.matchesPlayed || 0),
     gpBoss: Math.max(0, p.bossSurvivals || 0),
-    bpCoins: Math.max(0, (w.earned || 0) - 10 * (w.wins || 0) - (f.floorEarned || 0) - nx - sg),
+    bpCoins: Math.max(0, (w.earned || 0) - 10 * (w.wins || 0) - (f.floorEarned || 0) - nx - sg - df),
     nxCoins: nx,
     sgCoins: sg,
+    dfCoins: df,
     hockeyWins: Math.max(0, (f.hockey && f.hockey.wins) || 0),
     fragments: Math.max(0, f.fragmentsPlayed || 0)
   };
@@ -216,9 +223,9 @@ export const GAUNTLET_REWARD = 50;
 // ── The record itself ──
 export function defaultFloor() {
   return {
-    v: 3,                         // 2: cabinet 03 became Black-Hole Nexus. 3: cabinet 04 became Signal Lost
+    v: 4,                         // 2: cabinet 03 became Black-Hole Nexus. 3: cabinet 04 became Signal Lost. 4: cabinet 05 became DEFRAG
     initials: '',
-    repaired: [],                 // slot numbers 5–10
+    repaired: [],                 // slot numbers 6–10
     chipUsed: false,              // the Overclock Chip's one free repair
     scores: {},                   // cabinet id → [{ n, s }] best first
     fragmentsPlayed: 0,
@@ -257,6 +264,9 @@ export function sanitizeFloor(v) {
     // ...and from before cabinet 04 became one: the SIGNAL LOST fragment on 06
     // is gone, and FIREWALL, which was on 04, has that cabinet now.
     if (int(v.v) < 3) moved = moved.filter((n) => int(n) !== 6).map((n) => (int(n) === 4 ? 6 : n));
+    // ...and from before cabinet 05 became one: its DEFRAG fragment is gone, and
+    // the cabinet is the whole game now, repaired or not. (The filter below
+    // drops 05 on any record, since it is no longer a repairable slot.)
     out.repaired = [...new Set(moved.map((n) => int(n)).filter((n) => REPAIRABLE_SLOTS.includes(n)))];
   }
   out.chipUsed = !!v.chipUsed;

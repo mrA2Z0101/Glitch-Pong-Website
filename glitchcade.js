@@ -9,7 +9,7 @@ import { UnrealBloomPass } from './vendor/three-addons/postprocessing/UnrealBloo
 import { OutputPass } from './vendor/three-addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from './vendor/three-addons/utils/BufferGeometryUtils.js';
 import { createArcadeAudio } from './glitchcade-audio.js?v=glitchcade-10';
-import { installFloor } from './glitchcade-floor.js?v=floor-6';
+import { installFloor } from './glitchcade-floor.js?v=floor-7';
 
 // Power policy (glitchcade-power.js, a plain script loaded ahead of this module).
 // A stub keeps the arcade running if that script is missing.
@@ -36,11 +36,10 @@ const C = {
 // Still compiling: their marquees, side art and prompts carry the names.
 // Every cabinet is a take on one classic, in this look. The finished ones:
 // 01 Glitch Pong (bat and ball), 02 Breakpoint (brick breaker), 03 Black-Hole
-// Nexus (spin-and-thrust rock shooter), 04 Signal Lost (maze chase). Signal
-// Lost and Black-Hole Nexus each began as a 30-second fragment on another
-// cabinet; FIREWALL now has the cabinet Signal Lost's fragment left.
+// Nexus (spin-and-thrust rock shooter), 04 Signal Lost (maze chase), 05 DEFRAG
+// (falling blocks). Each of the last three began as a 30-second fragment;
+// FIREWALL now has the cabinet Signal Lost's fragment left.
 const COMING_SOON_GAMES = {
-  5: 'DEFRAG',               // falling blocks
   6: 'FIREWALL',             // invaders
   7: 'STACK OVERFLOW',       // girder climb
   8: 'PACKET HOP',           // lane crossing
@@ -1629,6 +1628,224 @@ function createSignalScreen(opts = {}) {
   return { tex, draw, burst: () => { s.burst = 0.7; } };
 }
 
+// ── DEFRAG (cabinet 05): a falling-block puzzle. The well, the pieces in the
+// colours the game deals them in, and BAD SECTOR, the block that will not read ──
+const DF_COLORS = { I: '#71efff', O: '#ffd27a', T: '#9a5dff', S: '#50fa7b', Z: '#ff4d6d', J: '#4d7bff', L: '#ff9a3d' };
+function drawDefragBlock(ctx, x, y, size, color, bad = false) {
+  ctx.fillStyle = hexToRgba(color, bad ? 0.55 : 0.32);
+  ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1, size / 12);
+  ctx.strokeRect(x + 1.5, y + 1.5, size - 3, size - 3);
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.fillRect(x + 3, y + 3, size - 6, Math.max(1, size / 8));
+  if (bad) {
+    ctx.strokeStyle = 'rgba(20,22,30,0.9)';
+    ctx.beginPath();
+    ctx.moveTo(x + size * 0.28, y + size * 0.28); ctx.lineTo(x + size * 0.72, y + size * 0.72);
+    ctx.moveTo(x + size * 0.72, y + size * 0.28); ctx.lineTo(x + size * 0.28, y + size * 0.72);
+    ctx.stroke();
+  }
+}
+// a stack, given as rows of letters ('.' empty, 'X' a bad sector) from the top down
+function drawDefragStack(ctx, rows, x0, y0, size) {
+  rows.forEach((r, j) => [...r].forEach((ch, i) => {
+    if (ch === '.') return;
+    drawDefragBlock(ctx, x0 + i * size, y0 + j * size, size, ch === 'X' ? '#8c93a8' : DF_COLORS[ch], ch === 'X');
+  }));
+}
+
+function makeDefragMarquee() {
+  const W = 512, H = 160;
+  const cv = makeCanvas(W, H);
+  const ctx = cv.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#03100c');
+  g.addColorStop(0.5, '#082a1c');
+  g.addColorStop(1, '#03100c');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  // a disc map along the bottom: most of it in order, one sector that isn't
+  for (let i = 0; i < 30; i++) {
+    const x = 14 + i * 16.2;
+    const bad = i === 21;
+    ctx.fillStyle = bad ? C.pink : hexToRgba(i < 14 ? C.green : C.cyan, i < 14 ? 0.85 : 0.4);
+    ctx.fillRect(x, 124, 13, 22);
+  }
+  ctx.strokeStyle = hexToRgba(C.green, 0.8);
+  ctx.lineWidth = 2;
+  ctx.strokeRect(10, 120, W - 20, 30);
+  ctx.font = '900 62px Orbitron, "Arial Black", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  chromaText(ctx, 'DEFRAG', W / 2, 52, 3, '#eaffef', C.green);
+  ctx.font = '16px "Share Tech Mono", monospace';
+  ctx.fillStyle = C.amber;
+  ctx.fillText('// CABINET 05 — EVERY SECTOR READS BUT ONE //', W / 2, 98);
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = C.green;
+  ctx.strokeRect(3, 3, W - 6, H - 6);
+  scanlines(ctx, W, H, 0.14, 4);
+  sliceGlitch(ctx, W, H, seeded(55), 3, 14);
+  return canvasTexture(cv);
+}
+
+// Mirrored like the other side art: canvas left = back of the cabinet.
+function makeDefragSideArt() {
+  const W = 256, H = 512;
+  const cv = makeCanvas(W, H);
+  const ctx = cv.getContext('2d');
+  ctx.translate(W, 0);
+  ctx.scale(-1, 1);
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#04140e');
+  g.addColorStop(1, '#02060a');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  // the well, with a stack in it and a long piece on its way down to the gap
+  ctx.strokeStyle = hexToRgba(C.green, 0.8);
+  ctx.lineWidth = 3;
+  ctx.shadowColor = C.green;
+  ctx.shadowBlur = 8;
+  ctx.strokeRect(58, 30, 180, 420);
+  ctx.shadowBlur = 0;
+  drawDefragStack(ctx, [
+    '.....X....',
+    'TT..ZZ...O',
+    'TSS..ZZ.OO',
+    'JSSLLL..IO',
+    'JJJLOO.TIX',
+    'ZZ.SOO.TTI',
+    '.ZZSSJJTII',
+    'LLLSSJ.OOI',
+    'LIIIIJJOOI'
+  ], 58, 450 - 9 * 18, 18);
+  drawDefragBlock(ctx, 58 + 6 * 18, 120, 18, DF_COLORS.I);
+  drawDefragBlock(ctx, 58 + 6 * 18, 138, 18, DF_COLORS.I);
+  drawDefragBlock(ctx, 58 + 6 * 18, 156, 18, DF_COLORS.I);
+  drawDefragBlock(ctx, 58 + 6 * 18, 174, 18, DF_COLORS.I);
+  ctx.save();
+  ctx.translate(30, 494);
+  ctx.rotate(-Math.PI / 2);
+  ctx.font = '900 34px Orbitron, "Arial Black", sans-serif';
+  ctx.textBaseline = 'middle';
+  chromaText(ctx, 'DEFRAG', 0, 0, 3, '#eaffef');
+  ctx.restore();
+  scanlines(ctx, W, H, 0.14, 4);
+  sliceGlitch(ctx, W, H, seeded(25), 4, 16);
+  return canvasTexture(cv);
+}
+
+// DEFRAG attract mode: pieces falling into a small well and rows clearing,
+// and BAD SECTOR talking to whoever is at the cabinet.
+const DEFRAG_ATTRACT_LINES = [
+  'EVERY SECTOR READS BUT ONE.',
+  'I AM THE ONE.',
+  'COME AND PUT THE REST BACK IN ORDER.',
+  'I CORRUPT ONE BLOCK AT A TIME. POLITELY.',
+  'THE EYE LIKES COLUMNS. STAND IN ONE.'
+];
+function createDefragScreen(opts = {}) {
+  const W = 384, H = 288;
+  const cv = makeCanvas(W, H);
+  const ctx = cv.getContext('2d');
+  const tex = canvasTexture(cv);
+  const promptText = isTouch ? 'TAP  USE  TO  PLAY' : 'PRESS  E  TO  PLAY';
+  const COLS = 8, ROWS = 11, S = 20, X0 = W / 2 - COLS * S / 2, Y0 = 40;
+  // a loop of pieces dropped into the well: [shape cells, colour, column]
+  const DROPS = [
+    [[[0, 0], [1, 0], [2, 0], [3, 0]], 'I', 0], [[[0, 0], [1, 0], [0, 1], [1, 1]], 'O', 4], [[[0, 0], [1, 0], [0, 1], [1, 1]], 'O', 6],
+    [[[0, 0], [1, 0], [2, 0], [3, 0]], 'I', 4], [[[0, 0], [1, 0], [2, 0], [1, 1]], 'T', 0], [[[1, 0], [0, 1], [1, 1], [2, 1]], 'T', 1],
+    [[[0, 0], [0, 1], [1, 1], [2, 1]], 'J', 5], [[[0, 0], [1, 0], [2, 0], [2, 1]], 'L', 3]
+  ];
+  const s = { t: opts.t0 || 0, burst: 0, board: [], i: 0, y: -2, score: 0, flash: 0 };
+  const reset = () => { s.board = Array.from({ length: ROWS }, () => new Array(COLS).fill(null)); s.i = 0; s.y = -2; };
+  reset();
+  const fits = (d, y) => d[0].every(([cx, cy]) => {
+    const x = d[2] + cx, yy = y + cy;
+    return x >= 0 && x < COLS && yy < ROWS && (yy < 0 || !s.board[yy][x]);
+  });
+
+  function draw(dt) {
+    s.t += dt;
+    s.burst = Math.max(0, s.burst - dt);
+    s.flash = Math.max(0, s.flash - dt);
+    const titleCard = s.t % 14 > 10.5;
+    if (!titleCard) {
+      s.y += 7 * Math.min(dt, 1 / 20);
+      const d = DROPS[s.i % DROPS.length];
+      if (!fits(d, Math.floor(s.y) + 1) && s.y >= 0) {
+        for (const [cx, cy] of d[0]) { const y = Math.floor(s.y) + cy; if (y >= 0) s.board[y][d[2] + cx] = d[1]; }
+        // full rows go
+        for (let y = ROWS - 1; y >= 0; y--) if (s.board[y].every(Boolean)) { s.board.splice(y, 1); s.board.unshift(new Array(COLS).fill(null)); s.score += 100; s.flash = 0.25; y++; }
+        s.i++; s.y = -2;
+        if (s.board[2].some(Boolean) || s.i > 40) reset();
+      }
+    }
+    ctx.fillStyle = '#030a08';
+    ctx.fillRect(0, 0, W, H);
+    if (titleCard) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 52px Orbitron, "Arial Black", sans-serif';
+      chromaText(ctx, 'DEFRAG', W / 2, H / 2 - 30, 4, '#eaffef');
+      drawDefragStack(ctx, ['TT.IIII.OO', 'XTTJJJ.LOO'], W / 2 - 100, H / 2 + 26, 20);
+    } else {
+      ctx.strokeStyle = hexToRgba(C.green, 0.8);
+      ctx.lineWidth = 2;
+      ctx.strokeRect(X0 - 3, Y0 - 3, COLS * S + 6, ROWS * S + 6);
+      s.board.forEach((r, y) => r.forEach((k, x) => { if (k) drawDefragBlock(ctx, X0 + x * S, Y0 + y * S, S, DF_COLORS[k]); }));
+      const d = DROPS[s.i % DROPS.length];
+      for (const [cx, cy] of d[0]) {
+        const y = Math.floor(s.y) + cy;
+        if (y >= 0) drawDefragBlock(ctx, X0 + (d[2] + cx) * S, Y0 + y * S, S, DF_COLORS[d[1]]);
+      }
+      if (s.flash > 0) { ctx.fillStyle = `rgba(255,255,255,${s.flash * 1.6})`; ctx.fillRect(X0, Y0 + (ROWS - 1) * S, COLS * S, S); }
+      ctx.font = '26px VT323, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = 'rgba(80,250,123,0.85)';
+      ctx.fillText(String(s.score).padStart(6, '0'), 10, 6);
+    }
+    // BAD SECTOR has something to say to whoever is in front of the cabinet
+    const line = DEFRAG_ATTRACT_LINES[Math.floor(s.t / 14) % DEFRAG_ATTRACT_LINES.length];
+    const typed = line.slice(0, Math.max(0, Math.floor(((s.t % 14) - 1) * 14)));
+    if (typed) {
+      ctx.font = '20px VT323, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(4,3,12,0.85)';
+      ctx.fillRect(0, H - 30, W, 30);
+      ctx.fillStyle = C.pink;
+      ctx.fillText('BAD SECTOR>', 10, H - 15);
+      ctx.fillStyle = '#d9c8ff';
+      ctx.fillText(typed, 112, H - 15);
+    }
+    if (opts.prompt !== false && Math.floor(s.t * 1.6) % 2 === 0) {
+      ctx.font = '700 15px Orbitron, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(W / 2 - 110, 22, 220, 26);
+      ctx.fillStyle = C.amber;
+      ctx.fillText(promptText, W / 2, 35);
+    }
+    if (s.burst > 0 || Math.random() < 0.04) {
+      sliceGlitch(ctx, W, H, Math.random, s.burst > 0 ? 10 : 4, s.burst > 0 ? 60 : 24);
+    }
+    scanlines(ctx, W, H, 0.22, 3);
+    const v = ctx.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, W * 0.7);
+    v.addColorStop(0, 'rgba(0,0,0,0)');
+    v.addColorStop(1, 'rgba(0,0,0,0.55)');
+    ctx.fillStyle = v;
+    ctx.fillRect(0, 0, W, H);
+    tex.needsUpdate = true;
+  }
+
+  draw(0);
+  return { tex, draw, burst: () => { s.burst = 0.7; } };
+}
+
 function createInfoBoard() {
   const W = 1024, H = 512;
   const cv = makeCanvas(W, H);
@@ -1652,11 +1869,14 @@ function createInfoBoard() {
       ['> CABINET 02 .......... BREAKPOINT', C.green],
       ['> CABINET 03 .......... BLACK-HOLE NEXUS', C.green],
       ['> CABINET 04 .......... SIGNAL LOST', C.green],
-      ['> CABINETS 05–10 ...... COMPILING', C.amber],
+      ['> CABINET 05 .......... DEFRAG', C.green],
+      ['> CABINETS 06–10 ...... COMPILING', C.amber],
       ['> PRIZE COUNTER ....... COINS FOR WINS', C.cyan],
       ['> THE EYE ............. WATCHING', C.pink]
     ];
-    const gap = lines.length > 6 ? 37 : lines.length > 5 ? 42 : 50;      // seven lines still fit the board
+    // eight lines still fit the board, a little smaller
+    const gap = lines.length > 7 ? 32 : lines.length > 6 ? 37 : lines.length > 5 ? 42 : 50;
+    if (lines.length > 7) ctx.font = '27px "Share Tech Mono", monospace';
     lines.forEach(([txt, col], i) => {
       ctx.fillStyle = col;
       ctx.fillText(txt, 64, 236 + i * gap);
@@ -1687,6 +1907,7 @@ let pongScreen;
 let bpScreen;
 let nxScreen;
 let sgScreen;
+let dfScreen;
 let soonScreen;
 let neonSigns = [];
 let infoBoard;
@@ -2387,6 +2608,7 @@ function buildCabinets() {
   bpScreen = createBreakPointScreen();
   nxScreen = createNexusScreen();
   sgScreen = createSignalScreen();
+  dfScreen = createDefragScreen();
   soonScreen = createComingSoonScreen();
 
   // ── Glitch Pong: its own stage in the back-left corner, angled at the entrance ──
@@ -2437,8 +2659,8 @@ function buildCabinets() {
   addFloorGlow(scene, new THREE.Color(C.pink), 2.6, 2.0, cabSpot.x + gpEntry.forward.x * 1.6, cabSpot.z + gpEntry.forward.z * 1.6, 0.22);
   buildBossEye(gpEntry);
 
-  // ── The wall cabinets: Breakpoint, Black-Hole Nexus and Signal Lost in a row
-  // as you walk in, then six that are still compiling ──
+  // ── The wall cabinets: Breakpoint, Black-Hole Nexus, Signal Lost and DEFRAG in
+  // a row as you walk in, then five that are still compiling ──
   const hx = ROOM_W / 2;
   const slots = [
     ...[-5, -8.6, -12.2, -15.8, -19.4].map((z) => ({ x: -hx + 0.62, z, rotY: Math.PI / 2 })),
@@ -2448,6 +2670,7 @@ function buildCabinets() {
     if (i === 0) { buildBreakPointCabinet(slot); return; }
     if (i === 1) { buildNexusCabinet(slot); return; }
     if (i === 2) { buildSignalCabinet(slot); return; }
+    if (i === 3) { buildDefragCabinet(slot); return; }
     const accent = COMING_SOON_ACCENTS[i];
     const mat = new THREE.MeshBasicMaterial({ map: soonScreen.tex, color: new THREE.Color(accent).lerp(new THREE.Color('#ffffff'), 0.55), toneMapped: false });
     const cab = buildCabinet({
@@ -2537,9 +2760,31 @@ function buildSignalCabinet(slot) {
   return entry;
 }
 
+// ── DEFRAG: cabinet 05, next to Signal Lost ──
+function buildDefragCabinet(slot) {
+  const cab = buildCabinet({
+    width: 0.98,
+    bodyColor: 0x05160f,
+    trimLeft: C.green,
+    trimRight: C.pink,
+    sideArt: makeDefragSideArt(),
+    marqueeTex: makeDefragMarquee(),
+    screenMat: new THREE.MeshBasicMaterial({ map: dfScreen.tex, toneMapped: false }),
+    coinTex: makeCoinDoor('INSERT COIN', C.green),
+    accent: C.green,
+    accent2: C.pink
+  });
+  const entry = registerCabinet(cab, slot.x, slot.z, slot.rotY, {
+    id: 'defrag', title: 'DEFRAG', slot: 5, playable: true, accent: C.green
+  });
+  addFloorGlow(scene, new THREE.Color(C.green), 1.6, 1.4,
+    slot.x + entry.forward.x * 1.1, slot.z + entry.forward.z * 1.1, 0.2);
+  return entry;
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // CEILING TVs — old CRT sets hung over the aisle, tilted down at the floor,
-// flicking between Glitch Pong, Breakpoint, Black-Hole Nexus and Signal Lost gameplay
+// flicking between Glitch Pong, Breakpoint, Black-Hole Nexus, Signal Lost and DEFRAG gameplay
 // ═══════════════════════════════════════════════════════════════════════════
 const TV_PAIRS_Z = [-7.5, -15, -22.5];   // back-to-back pairs on drop poles down the centre aisle
 const TV_Y = 4.25;                        // screen centre height (ceiling at ROOM_H)
@@ -2679,7 +2924,8 @@ function buildTvs() {
     createBreakPointScreen({ prompt: false, t0: 0 }),
     createBreakPointScreen({ prompt: false, t0: 6 }),
     createNexusScreen({ prompt: false, t0: 3 }),
-    createSignalScreen({ prompt: false, t0: 5 })
+    createSignalScreen({ prompt: false, t0: 5 }),
+    createDefragScreen({ prompt: false, t0: 4 })
   ];
   tvStatic = createTvStatic();
   const pole = new THREE.MeshStandardMaterial({ color: 0x2a2633, roughness: 0.4, metalness: 0.7 });
@@ -3440,7 +3686,7 @@ function greetingLine() {
   if (w.prizes.length >= PRIZES.length) return 'YOU OWN EVERY PRIZE IN THE GLITCHCADE. MY CIRCUITS ARE... PROUD.';
   const affordable = PRIZES.filter((p) => !w.prizes.includes(p.id) && p.cost <= w.coins);
   if (w.coins === 0 && w.prizes.length === 0) {
-    return `GREETINGS, HUMAN. I AM ${ROBOT_NAME}. BEAT THE AI AT GLITCH PONG FOR 10 COINS, PURGE SECTORS IN BREAKPOINT, SALVAGE THEM IN BLACK-HOLE NEXUS, OR CLEAR MAZES IN SIGNAL LOST. COINS BUY PRIZES.`;
+    return `GREETINGS, HUMAN. I AM ${ROBOT_NAME}. BEAT THE AI AT GLITCH PONG FOR 10 COINS, PURGE SECTORS IN BREAKPOINT, SALVAGE THEM IN BLACK-HOLE NEXUS, CLEAR MAZES IN SIGNAL LOST, OR ROWS IN DEFRAG. COINS BUY PRIZES.`;
   }
   if (affordable.length) {
     return `WELCOME BACK. YOU HAVE ${w.coins} COINS — ENOUGH FOR ${affordable.length} PRIZE${affordable.length > 1 ? 'S' : ''}. AIM AT ONE ON MY SHELVES AND PRESS ${isTouch ? 'USE' : 'E'}.`;
@@ -3458,6 +3704,7 @@ function robotChat() {
     'BREAKPOINT PAYS 2 COINS PER SECTOR PURGED. TAKE DOWN A BOSS AND I PAY 10. CABINET 02, BY THE DOOR.',
     'BLACK-HOLE NEXUS PAYS 2 COINS PER SECTOR SALVAGED, 10 FOR THE EYE. CABINET 03. IT ASKED ME WHAT A COIN IS. I DID NOT LIKE HOW IT ASKED.',
     'SIGNAL LOST PAYS 2 COINS A MAZE AND 10 FOR THE TENTH. CABINET 04. THERE ARE FOUR OF THEM IN THERE AND THEY ALL TALK AT ONCE.',
+    'DEFRAG PAYS 2 COINS A SECTOR, 10 FOR THE EYE AND 10 FOR THE TENTH. CABINET 05. ONE OF ITS BLOCKS ASKED ME TO CORRUPT MY INVENTORY. I DECLINED.',
     `YOUR COLLECTION: ${w.prizes.length} OF ${PRIZES.length}. IT IS ON DISPLAY IN THE CASE TO MY LEFT.`,
     'TIP: LONG RALLIES BUILD HEAT. AT MAX HEAT THE EYE ARRIVES. SURVIVE IT.',
     ...(floor ? floor.robotLines(w) : [])
@@ -3784,7 +4031,7 @@ function buildPrizeCounter() {
   chromaText(fctx, 'PRIZE COUNTER', 512, 50, 3, C.text, C.purple);
   fctx.font = '20px "Share Tech Mono", monospace';
   fctx.fillStyle = C.amber;
-  fctx.fillText('◎ GLITCH PONG WIN = 10   ◎   BREAKPOINT · NEXUS · SIGNAL: SECTOR = 2 · BOSS = 10   ◎', 512, 98);
+  fctx.fillText('◎ GLITCH PONG WIN = 10   ◎   BREAKPOINT · NEXUS · SIGNAL · DEFRAG: SECTOR = 2 · BOSS = 10   ◎', 512, 98);
   scanlines(fctx, 1024, 128, 0.14, 4);
   const banner = new THREE.Mesh(new THREE.PlaneGeometry(cw - 0.3, 0.72), new THREE.MeshBasicMaterial({ map: canvasTexture(fcv), color: 0xcccccc, toneMapped: false }));
   banner.position.set(0, 0.55, COUNTER.front + 0.004);
@@ -4325,6 +4572,9 @@ function updateFocus() {
   } else if (focused.id === 'signal') {
     promptEl.className = 'show';
     promptEl.innerHTML = `<span class="key">${key}</span>PLAY SIGNAL LOST<small>CABINET 04 // ONLINE // FOUR OF THEM</small>`;
+  } else if (focused.id === 'defrag') {
+    promptEl.className = 'show';
+    promptEl.innerHTML = `<span class="key">${key}</span>PLAY DEFRAG<small>CABINET 05 // ONLINE // ONE BAD SECTOR</small>`;
   } else if (focused.playable) {
     promptEl.className = 'show';
     promptEl.innerHTML = `<span class="key">${key}</span>PLAY GLITCH PONG<small>CABINET 01 // ONLINE</small>`;
@@ -4422,6 +4672,7 @@ function worldGlitch(small = false) {
   if (bpScreen) bpScreen.burst();
   if (nxScreen) nxScreen.burst();
   if (sgScreen) sgScreen.burst();
+  if (dfScreen) dfScreen.burst();
   setTimeout(() => {
     neonSigns.forEach((sg) => sg.draw(false));
     if (infoBoard) infoBoard.draw(false);
@@ -4454,6 +4705,7 @@ function buildTour() {
   const bp = cabinets.find((c) => c.id === 'breakpoint');
   const nx = cabinets.find((c) => c.id === 'nexus');
   const sg = cabinets.find((c) => c.id === 'signal');
+  const df = cabinets.find((c) => c.id === 'defrag');
   const gp = cabinets.find((c) => c.id === 'glitch-pong');
   tourShots = [
     { cam: 'CAM 01', label: 'STREET // FRONT ENTRANCE', from: V(1.6, 1.8, 14), to: V(0.2, 1.7, 6.5), look: V(0, 4.2, 0), lookTo: V(0, 2.6, -4) },
@@ -4461,10 +4713,11 @@ function buildTour() {
     cabinetShot('CAM 03', 'CABINET 02 // BREAKPOINT', bp, 1),
     cabinetShot('CAM 04', 'CABINET 03 // BLACK-HOLE NEXUS', nx, -1),
     cabinetShot('CAM 05', 'CABINET 04 // SIGNAL LOST', sg, 1),
-    { cam: 'CAM 06', label: 'GLITCHVISION // CEILING FEEDS', from: V(1.9, 2.3, -11.4), to: V(-1.5, 2.6, -12.3), look: V(0, TV_Y - 0.1, -15), lookTo: V(0, TV_Y - 0.1, -15) },
-    cabinetShot('CAM 07', 'CABINET 01 // GLITCH PONG', gp, -1),
-    { cam: 'CAM 08', label: 'PRIZE COUNTER // PRIZETRON-80', from: V(2.8, 1.8, -24.2), to: V(-2.4, 1.7, -25.6), look: V(0, 1.7, -30.4), lookTo: V(0, 1.6, -30.4) },
-    { cam: 'CAM 09', label: 'CABINETS 05–10 // COMPILING', from: V(5.6, 2.0, -2.5), to: V(5.8, 1.7, -14), look: V(9.4, 1.3, -6), lookTo: V(9.4, 1.3, -17) }
+    cabinetShot('CAM 06', 'CABINET 05 // DEFRAG', df, -1),
+    { cam: 'CAM 07', label: 'GLITCHVISION // CEILING FEEDS', from: V(1.9, 2.3, -11.4), to: V(-1.5, 2.6, -12.3), look: V(0, TV_Y - 0.1, -15), lookTo: V(0, TV_Y - 0.1, -15) },
+    cabinetShot('CAM 08', 'CABINET 01 // GLITCH PONG', gp, -1),
+    { cam: 'CAM 09', label: 'PRIZE COUNTER // PRIZETRON-80', from: V(2.8, 1.8, -24.2), to: V(-2.4, 1.7, -25.6), look: V(0, 1.7, -30.4), lookTo: V(0, 1.6, -30.4) },
+    { cam: 'CAM 10', label: 'CABINETS 06–10 // COMPILING', from: V(5.6, 2.0, -2.5), to: V(5.8, 1.7, -14), look: V(9.4, 1.3, -6), lookTo: V(9.4, 1.3, -17) }
   ];
 }
 
@@ -4523,7 +4776,7 @@ function launchGlitchPong(cab) {
   beginLaunch(cab);
 }
 
-// Breakpoint, Black-Hole Nexus and Signal Lost: each runs as its own page in a frame.
+// Breakpoint, Black-Hole Nexus, Signal Lost and DEFRAG: each runs as its own page in a frame.
 function launchBreakPoint(cab) {
   beginLaunch(cab);
 }
@@ -4571,7 +4824,7 @@ function updateLaunch(dt) {
   }
   // a cabinet can stand in for one of the games (the Eye gauntlet does)
   const framed = FRAME_GAMES[launch.cab.game || launch.cab.id];
-  const inFrame = !!framed;                      // Breakpoint, Black-Hole Nexus or Signal Lost
+  const inFrame = !!framed;                      // Breakpoint, Black-Hole Nexus, Signal Lost or DEFRAG
   if (k >= 1 && !launch.started) {
     launch.started = true;
     if (launch.onArrive) {
@@ -4608,17 +4861,19 @@ function updateLaunch(dt) {
   }
 }
 
-// ── Break Point, Black-Hole Nexus and Signal Lost each run as their own page in a
+// ── Break Point, Black-Hole Nexus, Signal Lost and DEFRAG each run as their own page in a
 // full-screen frame over the arcade ── They're served from their own folders (same
 // origin, so they share the coin wallet) and post {type: 'glitchcade:exit'} when
 // the player picks EXIT TO ARCADE. One frame at a time; both use the same element.
 const BREAKPOINT_URL = 'breakpoint/index.html?cabinet';
 const NEXUS_URL = 'nexus/index.html?cabinet';
 const SIGNAL_URL = 'signal/index.html?cabinet';
+const DEFRAG_URL = 'defrag/index.html?cabinet';
 const FRAME_GAMES = {
   breakpoint: { url: BREAKPOINT_URL, title: 'Breakpoint', name: 'BREAKPOINT', screen: () => bpScreen },
   nexus: { url: NEXUS_URL, title: 'Black-Hole Nexus', name: 'BLACK-HOLE NEXUS', screen: () => nxScreen },
-  signal: { url: SIGNAL_URL, title: 'Signal Lost', name: 'SIGNAL LOST', screen: () => sgScreen }
+  signal: { url: SIGNAL_URL, title: 'Signal Lost', name: 'SIGNAL LOST', screen: () => sgScreen },
+  defrag: { url: DEFRAG_URL, title: 'DEFRAG', name: 'DEFRAG', screen: () => dfScreen }
 };
 let bpFrame = null;
 
@@ -4657,6 +4912,7 @@ window.addEventListener('message', (e) => {
   if (e.data && e.data.type === 'glitchcade:breakpoint' && floor) { floor.onBreakpointReport(e.data, launch && launch.cab); return; }
   if (e.data && e.data.type === 'glitchcade:nexus' && floor) { floor.onNexusReport(e.data); return; }
   if (e.data && e.data.type === 'glitchcade:signal' && floor) { floor.onSignalReport(e.data); return; }
+  if (e.data && e.data.type === 'glitchcade:defrag' && floor) { floor.onDefragReport(e.data); return; }
   if (!e.data || e.data.type !== 'glitchcade:exit') return;
   if (gameState !== 'playing' && gameState !== 'launching') return;
   closeBreakPoint();
@@ -4697,6 +4953,8 @@ function onGameExit() {
     if (robot && !cab.fragment) {
       robot.pending = (cab.game || cab.id) === 'breakpoint'
         ? `SECTORS PURGED. +${gained} COINS. YOU NOW HAVE ${wallet.coins}. COME SEE WHAT THEY BUY.`
+        : cab.id === 'defrag'
+        ? `SECTORS DEFRAGMENTED. +${gained} COINS. YOU NOW HAVE ${wallet.coins}. NOTHING IN HERE IS CORRUPTED. I CHECKED. COME SEE WHAT THEY BUY.`
         : cab.id === 'signal'
         ? `MAZES CLEARED. +${gained} COINS. YOU NOW HAVE ${wallet.coins}. I COULD HEAR THEM FROM HERE. COME SEE WHAT THEY BUY.`
         : cab.id === 'nexus'
@@ -4710,7 +4968,7 @@ function onGameExit() {
     gameState = 'explore';
     setExploring(true);
   } else {
-    const name = cab.fragment || cab.game ? cab.title : cab.id === 'breakpoint' ? 'Breakpoint' : cab.id === 'nexus' ? 'Black-Hole Nexus' : cab.id === 'signal' ? 'Signal Lost' : 'Glitch Pong';
+    const name = cab.fragment || cab.game ? cab.title : cab.id === 'breakpoint' ? 'Breakpoint' : cab.id === 'nexus' ? 'Black-Hole Nexus' : cab.id === 'signal' ? 'Signal Lost' : cab.id === 'defrag' ? 'DEFRAG' : 'Glitch Pong';
     showPauseCard('Welcome back', 'GLITCHCADE', `${name} is waiting whenever you are.`, 'Continue');
     gameState = 'paused';
     setExploring(false);
@@ -4927,6 +5185,7 @@ $('gcMenuGP').addEventListener('click', () => launchFromMenu('glitch-pong'));
 $('gcMenuBP').addEventListener('click', () => launchFromMenu('breakpoint'));
 $('gcMenuNX').addEventListener('click', () => launchFromMenu('nexus'));
 $('gcMenuSG').addEventListener('click', () => launchFromMenu('signal'));
+$('gcMenuDF').addEventListener('click', () => launchFromMenu('defrag'));
 $('gcMenuControls').addEventListener('click', () => showMenuScreen('gcMenuHelp'));
 $('gcMenuBack').addEventListener('click', () => showMenuScreen('gcMenu'));
 window.addEventListener('keydown', (e) => {
@@ -5053,6 +5312,8 @@ const nxScreenPos = new THREE.Vector3();
 const nxScreenNormal = new THREE.Vector3();
 const sgScreenPos = new THREE.Vector3();
 const sgScreenNormal = new THREE.Vector3();
+const dfScreenPos = new THREE.Vector3();
+const dfScreenNormal = new THREE.Vector3();
 let audioMode = null;
 
 // 0 outside → 1 inside, blended across the doorway
@@ -5187,6 +5448,7 @@ function frame(now) {
     if (inside && canSee(bpScreenPos, 0.6, bpScreenNormal, 14)) bpScreen.draw(screenTimer);
     if (inside && canSee(nxScreenPos, 0.6, nxScreenNormal, 14)) nxScreen.draw(screenTimer);
     if (inside && canSee(sgScreenPos, 0.6, sgScreenNormal, 14)) sgScreen.draw(screenTimer);
+    if (inside && canSee(dfScreenPos, 0.6, dfScreenNormal, 14)) dfScreen.draw(screenTimer);
     screenTimer = 0;
   }
   soonTimer += dt;
@@ -5313,6 +5575,9 @@ function floorContext() {
   const sgCabinet = cabinets.find((c) => c.id === 'signal');
   sgScreenPos.copy(sgCabinet.screenCenter);
   sgScreenNormal.copy(sgCabinet.screenNormal);
+  const dfCabinet = cabinets.find((c) => c.id === 'defrag');
+  dfScreenPos.copy(dfCabinet.screenCenter);
+  dfScreenNormal.copy(dfCabinet.screenNormal);
   gpScreenNormal.copy(gpCabinet.screenNormal);
   bpScreenNormal.copy(bpCabinet.screenNormal);
   const batched = bakeScene();
@@ -5353,7 +5618,7 @@ function floorContext() {
   enterBtn.disabled = false;
   menuEnter.disabled = false;
   menuEnter.textContent = 'Enter';
-  $('gcMenuGP').disabled = $('gcMenuBP').disabled = $('gcMenuNX').disabled = $('gcMenuSG').disabled = false;
+  $('gcMenuGP').disabled = $('gcMenuBP').disabled = $('gcMenuNX').disabled = $('gcMenuSG').disabled = $('gcMenuDF').disabled = false;
   menuEnter.focus({ preventScroll: true });
 
   // Hooks for automated testing / debugging from the console.
