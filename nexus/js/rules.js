@@ -16,7 +16,7 @@
 // of the hole. Angles are in radians, time in seconds.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { difficultyOf, cleanDifficulty } from '../../glitchcade-kit.js?v=kit-2';
+import { difficultyOf, cleanDifficulty, levelFromXp } from '../../glitchcade-kit.js?v=kit-2';
 
 export const TAU = Math.PI * 2;
 
@@ -90,6 +90,44 @@ export const DIFFICULTY = {
   medium: { balls: TUNE.BALLS, pull: 1, speed: 1, debris: 1, eyeHp: 1, gaze: 1, gap: 0, inv: TUNE.RESPAWN_INV, power: TUNE.POWER_CHANCE },
   hard: { balls: 2, pull: 1.12, speed: 1.15, debris: 1.15, eyeHp: 1.25, gaze: 1.12, gap: -6, inv: 1.6, power: 0.06 }
 };
+
+// ── UPGRADES ── bought with credits from runs (the shop is glitchcade-kit.js's).
+// Each node needs the one above it in its branch; deeper ones need a player
+// level too. A run is built with { id: rank } (createRun's `upgrades`).
+// Ids are saved: never rename one.
+export const UPGRADES = [
+  { id: 'spare_ball', name: 'SPARE BALL', desc: '+1 ball at the start of a run.', cost: 200, max: 2 },
+  { id: 'boot_firewall', name: 'BOOT FIREWALL', desc: 'Every sector starts with a FIREWALL.', cost: 450, max: 1 },
+  { id: 'afterglow', name: 'AFTERGLOW', desc: 'A new ball can\'t be hurt for 1 s longer.', cost: 700, max: 2 },
+  { id: 'slingshot', name: 'SLINGSHOT', desc: 'Once a sector, the horizon throws your ball back out.', cost: 1400, max: 1 },
+  { id: 'thrusters', name: 'THRUSTERS', desc: 'Thrust pushes 10% harder.', cost: 150, max: 3 },
+  { id: 'gyro', name: 'GYROSCOPE', desc: 'The ball turns 12% faster.', cost: 300, max: 3 },
+  { id: 'early_warning', name: 'EARLY WARNING', desc: 'Every warning shows 25% longer.', cost: 600, max: 2 },
+  { id: 'anchor', name: 'ANCHOR', desc: 'The hole pulls on the ball 8% less.', cost: 1000, max: 2 },
+  { id: 'power_luck', name: 'LUCKY BREAK', desc: 'Power-ups turn up 30% more often.', cost: 150, max: 3 },
+  { id: 'rally', name: 'LONG RALLY', desc: 'A rally waits 0.5 s longer for the next kill.', cost: 350, max: 3 },
+  { id: 'preheat', name: 'PREHEAT', desc: 'Every sector starts at 25% Heat or more.', cost: 650, max: 1 },
+  { id: 'deep_salvage', name: 'DEEP SALVAGE', desc: '+15% XP and credits from every run.', cost: 1200, max: 2 }
+];
+export const UPGRADE_TREE = [
+  { name: 'HULL', nodes: ['spare_ball', 'boot_firewall', 'afterglow', 'slingshot'] },
+  { name: 'FLIGHT', nodes: ['thrusters', 'gyro', 'early_warning', 'anchor'] },
+  { name: 'SALVAGE', nodes: ['power_luck', 'rally', 'preheat', 'deep_salvage'] }
+];
+const U = (s, id) => (s.up && s.up[id]) || 0;
+
+// What a run earns toward levels and upgrades. Scaled by the difficulty, like the score.
+export function runReward(s) {
+  const st = s.stats, k = (s.scoreMult || 1) * (1 + 0.15 * U(s, 'deep_salvage'));
+  return {
+    xp: Math.round((50 + 100 * st.sectors + 2 * st.broken + 150 * st.eyes) * k),
+    credits: Math.round((25 * st.sectors + st.broken / 5 + 40 * st.eyes) * k)
+  };
+}
+// The name of each level, three levels to a name: what NULL calls you.
+export const LEVEL_TITLES = ['LOOSE DEBRIS', 'STRAY BALL', 'DECAYING ORBIT', 'SCRAP PICKER', 'SALVAGER',
+  'EDGE RUNNER', 'HORIZON SKIMMER', 'GRAVITY THIEF', 'EYE SHUTTER', 'THE ONE THAT GOT AWAY'];
+export const levelTitle = (level) => LEVEL_TITLES[Math.min(LEVEL_TITLES.length - 1, Math.floor((Math.max(1, level) - 1) / 3))];
 
 // What a sector pays into the Glitchcade's wallet: the same as Breakpoint.
 export const COINS = { sector: 2, eye: 10 };
@@ -183,13 +221,21 @@ export function gapRadius(eye, beam = 0, ahead = 0) {
 export function createRun(opts = {}) {
   const difficulty = cleanDifficulty(opts.difficulty);
   const diff = DIFFICULTY[difficulty];
+  const up = Object.assign({}, opts.upgrades || {});
+  const R = (id) => up[id] || 0;
   const s = {
     rand: mulberry32(opts.seed === undefined ? (Math.random() * 2 ** 31) | 0 : opts.seed),
     moods: opts.moods !== false,     // the ball's moods (LOYAL and GRUDGE change the rules a little)
-    difficulty, diff, scoreMult: difficultyOf(difficulty).score,
+    difficulty, diff, scoreMult: difficultyOf(difficulty).score, up,
+    // the flight, after difficulty and upgrades (with none, exactly TUNE's)
+    thrust: TUNE.THRUST * (1 + 0.1 * R('thrusters')), turn: TUNE.TURN * (1 + 0.12 * R('gyro')),
+    pull: diff.pull * (1 - 0.08 * R('anchor')), warnMult: 1 + 0.25 * R('early_warning'),
+    chainWindow: TUNE.CHAIN_WINDOW + 0.5 * R('rally'), powerChance: diff.power * (1 + 0.3 * R('power_luck')),
+    slingUsed: false,
     t: 0,
     sector: 0, rule: SECTOR_RULES[0], phase: 'intro', phaseT: 0,
-    score: 0, balls: diff.balls, heat: 0, critical: false,
+    startBalls: diff.balls + R('spare_ball'),
+    score: 0, balls: diff.balls + R('spare_ball'), heat: 0, critical: false,
     chain: 0, chainT: 0, bestChain: 0,
     bits: 0, quota: 0, eaten: 0, leak: 0,          // bits: pieces broken this sector
     ball: { x: 0, y: -TUNE.START_R, vx: 0, vy: 0, a: 0, cool: 0, inv: 0, mourn: 0, showoff: false },
@@ -239,11 +285,14 @@ function beginSector(s, n) {
   s.freeze = 0;
   s.idleT = 0;
   s.loyalUsed = false;
+  s.slingUsed = false;
   s.sectorLost = 0;
+  if (U(s, 'boot_firewall')) s.shield = true;
+  if (U(s, 'preheat') && s.heat < 25) s.heat = 25;
   // the ball starts each sector in a slow orbit above the hole, facing the way it is going
   const b = s.ball;
   const th = Math.atan2(b.y, b.x) || -Math.PI / 2;
-  placeInOrbit(b, th, s.diff.pull);
+  placeInOrbit(b, th, s.pull);
   b.a = th + Math.PI / 2; b.cool = 0;
   s.eye = null;
   if (s.rule.id === 'eye') {
@@ -314,8 +363,8 @@ function loseBall(s, cause) {
     return;
   }
   // the next one starts high up, on the side of the hole it was lost on
-  placeInOrbit(b, Math.atan2(b.y, b.x), s.diff.pull);
-  b.inv = s.diff.inv; b.mourn = TUNE.MOURN; b.showoff = false;
+  placeInOrbit(b, Math.atan2(b.y, b.x), s.pull);
+  b.inv = s.diff.inv + U(s, 'afterglow'); b.mourn = TUNE.MOURN; b.showoff = false;
   s.history = [];
 }
 
@@ -340,7 +389,7 @@ function breakPiece(s, o, shot) {
   const b = s.ball, r = dist(b);
   s.objs.splice(s.objs.indexOf(o), 1);
   s.chain++;
-  s.chainT = TUNE.CHAIN_WINDOW;
+  s.chainT = s.chainWindow;
   s.bestChain = Math.max(s.bestChain, s.chain);
   b.showoff = s.chain >= 6;
   const base = TUNE.PIECE[o.size] * (s.rule.id === 'overclock' ? 1.5 : 1);
@@ -365,7 +414,7 @@ function breakPiece(s, o, shot) {
         warm: 0.12
       });
     }
-  } else if (s.sector >= 2 && s.rand() < s.diff.power && !s.objs.some((p) => p.kind === 'power')) {
+  } else if (s.sector >= 2 && s.rand() < s.powerChance && !s.objs.some((p) => p.kind === 'power')) {
     addObj(s, { kind: 'power', power: POWERS[Math.floor(s.rand() * POWERS.length)], x: o.x, y: o.y, vx: o.vx * 0.3, vy: o.vy * 0.3, rad: 12, warm: 0.2, life: TUNE.POWER_LIFE });
   }
   emit(s, 'break', { size: o.size, pts, x: o.x, y: o.y, band: bandOf(r), chain: s.chain, glyph: o.look === 'glyph' });
@@ -410,8 +459,8 @@ export function step(s, input, dt) {
 
   if (s.phase === 'intro' || s.phase === 'clear') {
     // the ball can turn while the countdown runs, and nothing else
-    if (inp.left) b.a -= TUNE.TURN * dt;
-    if (inp.right) b.a += TUNE.TURN * dt;
+    if (inp.left) b.a -= s.turn * dt;
+    if (inp.right) b.a += s.turn * dt;
     b.inv = Math.max(0, b.inv - dt);
     b.mourn = Math.max(0, b.mourn - dt);
     for (const o of s.objs) o.age += dt;
@@ -436,18 +485,18 @@ export function step(s, input, dt) {
   // ── the hole breathing in ──
   const sg = s.surge;
   sg.t -= dt;
-  if (sg.state === 'idle' && sg.t <= 0 && s.heat >= TUNE.SURGE_HEAT) { sg.state = 'warn'; sg.t = TUNE.SURGE_WARN; emit(s, 'surgeWarn'); }
+  if (sg.state === 'idle' && sg.t <= 0 && s.heat >= TUNE.SURGE_HEAT) { sg.state = 'warn'; sg.t = TUNE.SURGE_WARN * s.warnMult; emit(s, 'surgeWarn'); }
   else if (sg.state === 'warn' && sg.t <= 0) { sg.state = 'on'; sg.t = TUNE.SURGE_ON; emit(s, 'surge'); }
   else if (sg.state === 'on' && sg.t <= 0) { sg.state = 'idle'; sg.t = TUNE.SURGE_GAP + s.rand() * 6; emit(s, 'surgeEnd'); }
   const breath = sg.state === 'on' ? TUNE.SURGE_PULL : 1;
 
   // ── the ball: turn, thrust, coast, fall ──
-  if (inp.left) b.a -= TUNE.TURN * dt;
-  if (inp.right) b.a += TUNE.TURN * dt;
+  if (inp.left) b.a -= s.turn * dt;
+  if (inp.right) b.a += s.turn * dt;
   let r = dist(b) || 1;
-  const pull = gravity(r) * breath * s.diff.pull;
-  b.vx += ((inp.thrust ? Math.cos(b.a) * TUNE.THRUST : 0) - (b.x / r) * pull) * dt;
-  b.vy += ((inp.thrust ? Math.sin(b.a) * TUNE.THRUST : 0) - (b.y / r) * pull) * dt;
+  const pull = gravity(r) * breath * s.pull;
+  b.vx += ((inp.thrust ? Math.cos(b.a) * s.thrust : 0) - (b.x / r) * pull) * dt;
+  b.vy += ((inp.thrust ? Math.sin(b.a) * s.thrust : 0) - (b.y / r) * pull) * dt;
   const drag = Math.exp(-TUNE.DRAG * dt);
   b.vx *= drag; b.vy *= drag;
   const sp = Math.hypot(b.vx, b.vy);
@@ -476,14 +525,23 @@ export function step(s, input, dt) {
 
   // ── the horizon ──
   if (r <= s.holeR + TUNE.BALL_R) {
-    if (s.moods && s.balls === 1 && !s.loyalUsed) {
-      // LOYAL: on your last ball it refuses the horizon, once a sector
-      s.loyalUsed = true;
-      s.stats.loyal++;
+    // thrown back out from the horizon, straight away from the hole
+    const throwOut = () => {
       const k = (s.holeR + TUNE.BALL_R + 3) / (r || 1);
       b.x *= k; b.y *= k;
       b.vx = (b.x / dist(b)) * 260; b.vy = (b.y / dist(b)) * 260;
       b.inv = Math.max(b.inv, 1.2);
+    };
+    if (U(s, 'slingshot') && !s.slingUsed) {
+      // SLINGSHOT: once a sector the horizon throws the ball back, whatever is left
+      s.slingUsed = true;
+      throwOut();
+      emit(s, 'slingshot', { x: b.x, y: b.y });
+    } else if (s.moods && s.balls === 1 && !s.loyalUsed) {
+      // LOYAL: on your last ball it refuses the horizon, once a sector
+      s.loyalUsed = true;
+      s.stats.loyal++;
+      throwOut();
       emit(s, 'loyal', { x: b.x, y: b.y });
     } else {
       loseBall(s, 'eaten');
@@ -503,7 +561,7 @@ export function step(s, input, dt) {
   if (rule === 'lag') {
     const l = s.lag;
     l.t -= dt;
-    if (l.state === 'idle' && l.t <= 0) { l.state = 'warn'; l.t = TUNE.LAG_WARN; emit(s, 'lagWarn'); }
+    if (l.state === 'idle' && l.t <= 0) { l.state = 'warn'; l.t = TUNE.LAG_WARN * s.warnMult; emit(s, 'lagWarn'); }
     else if (l.state === 'warn' && l.t <= 0) {
       const past = lagTarget(s);
       if (past && Math.hypot(past.x, past.y) > s.holeR + 24) {
@@ -518,7 +576,7 @@ export function step(s, input, dt) {
   if (rule === 'shift') {
     const q = s.shift;
     q.t -= dt;
-    if (q.state === 'idle' && q.t <= 0) { q.state = 'warn'; q.t = TUNE.SHIFT_WARN; emit(s, 'shiftWarn'); }
+    if (q.state === 'idle' && q.t <= 0) { q.state = 'warn'; q.t = TUNE.SHIFT_WARN * s.warnMult; emit(s, 'shiftWarn'); }
     else if (q.state === 'warn' && q.t <= 0) {
       for (const o of s.objs) if (shiftLands(s, o)) { o.x = -o.x; o.y = -o.y; }
       q.state = 'idle'; q.t = TUNE.SHIFT_EVERY * (0.8 + s.rand() * 0.4);
@@ -547,7 +605,7 @@ export function step(s, input, dt) {
       e.gazeTh += e.gazeW * dt;
       e.gapPhase += e.gapSpeed * dt;
       e.lidT -= dt;
-      if (e.lid === 'open' && e.lidT <= 0) { e.lid = 'warn'; e.lidT = TUNE.EYE_WARN; emit(s, 'eyeBlinkWarn'); }
+      if (e.lid === 'open' && e.lidT <= 0) { e.lid = 'warn'; e.lidT = TUNE.EYE_WARN * s.warnMult; emit(s, 'eyeBlinkWarn'); }
       else if (e.lid === 'warn' && e.lidT <= 0) { e.lid = 'shut'; e.lidT = TUNE.EYE_SHUT; emit(s, 'eyeShut'); }
       else if (e.lid === 'shut' && e.lidT <= 0) { e.lid = 'open'; e.lidT = TUNE.EYE_OPEN * (0.8 + s.rand() * 0.4); emit(s, 'eyeOpen'); }
     }
@@ -782,7 +840,7 @@ export function botInput(s, skill = 1) {
 function botRollout(s, move, T) {
   const b = s.ball, e = s.eye, dt = 1 / 20;
   const fast = s.rule.id === 'overclock' ? TUNE.OVERCLOCK : 1;
-  const breath = (s.surge.state === 'on' ? TUNE.SURGE_PULL : 1) * s.diff.pull;
+  const breath = (s.surge.state === 'on' ? TUNE.SURGE_PULL : 1) * s.pull;
   const junk = [];
   for (const o of s.objs) if (o.kind === 'debris') junk.push({ x: o.x, y: o.y, vx: o.vx, vy: o.vy, hit: o.rad * 0.88 + TUNE.BALL_R + 7, wait: Math.max(0, o.warm - o.age) });
   let x = b.x, y = b.y, vx = b.vx, vy = b.vy, a = b.a, inv = b.inv, freeze = s.freeze;
@@ -790,11 +848,11 @@ function botRollout(s, move, T) {
   for (let t = 0; t < T; t += dt) {
     // the move for the first part, then let go and see where that leaves it
     const on = t < 0.45;
-    if (on) a += move.turn * TUNE.TURN * dt;
+    if (on) a += move.turn * s.turn * dt;
     let r = Math.hypot(x, y) || 1;
     const pull = gravity(r) * breath;
-    vx += ((on && move.thrust ? Math.cos(a) * TUNE.THRUST : 0) - (x / r) * pull) * dt;
-    vy += ((on && move.thrust ? Math.sin(a) * TUNE.THRUST : 0) - (y / r) * pull) * dt;
+    vx += ((on && move.thrust ? Math.cos(a) * s.thrust : 0) - (x / r) * pull) * dt;
+    vy += ((on && move.thrust ? Math.sin(a) * s.thrust : 0) - (y / r) * pull) * dt;
     const drag = Math.exp(-TUNE.DRAG * dt);
     vx *= drag; vy *= drag;
     x += vx * dt; y += vy * dt;
@@ -853,8 +911,10 @@ export function runRecap(s) {
 // by Glitch Pong's save export.
 // ═══════════════════════════════════════════════════════════════════════════
 export const SAVE_KEY = 'glitchcade_nexus_v1';
+const DEFAULT_RANKS = {};
 export function defaultSave() {
   return {
+    ...DEFAULT_RANKS,
     v: 1,
     best: 0, bestSector: 0, bestChain: 0,
     runs: 0,             // runs started
@@ -871,10 +931,14 @@ export function defaultSave() {
     hardEyes: 0,         // THE EYE beaten on Hard
     vol: 70, fx: true, moods: true, talk: true,
     difficulty: 'medium', // the last one picked
-    tutorialDone: false   // the guided first run has been finished or skipped
+    tutorialDone: false,  // the guided first run has been finished or skipped
+    xp: 0, credits: 0,    // levels, and what the upgrades are bought with
+    upgradesOn: true      // runs use the upgrades bought (off: the game as made)
   };
 }
-const COUNTS = ['best', 'bestSector', 'bestChain', 'runs', 'ballsLost', 'ballsEaten', 'sectors', 'eyes', 'coins', 'seconds',
+// each upgrade's rank, flat, so the save export carries it
+for (const u of UPGRADES) DEFAULT_RANKS['up_' + u.id] = 0;
+const COUNTS = ['xp', 'credits', ...Object.keys(DEFAULT_RANKS), 'best', 'bestSector', 'bestChain', 'runs', 'ballsLost', 'ballsEaten', 'sectors', 'eyes', 'coins', 'seconds',
   'bestEasy', 'bestMedium', 'bestHard', 'broken', 'grazes', 'deepKills', 'criticals', 'loyal', 'wraps', 'stolen', 'powers', 'cleanEyes', 'hardEyes'];
 export const bestKey = (difficulty) => { const d = cleanDifficulty(difficulty); return 'best' + d[0].toUpperCase() + d.slice(1); };
 const int = (v, lo = 0, hi = 1e9) => { const n = Number(v); return Number.isFinite(n) ? clamp(Math.floor(n), lo, hi) : lo; };
@@ -887,6 +951,8 @@ export function sanitizeSave(v) {
   for (const k of ['fx', 'moods', 'talk']) out[k] = v[k] === undefined ? true : !!v[k];
   out.difficulty = cleanDifficulty(v.difficulty);
   out.tutorialDone = !!v.tutorialDone;
+  out.upgradesOn = v.upgradesOn === undefined ? true : !!v.upgradesOn;
+  for (const u of UPGRADES) out['up_' + u.id] = int(v['up_' + u.id], 0, u.max);
   return out;
 }
 const powersOf = (s) => Object.values(s.stats.powers).reduce((a, b) => a + b, 0);
@@ -914,9 +980,12 @@ export const ACHIEVEMENTS = [
   { id: 'eyes_3', name: 'UNBLINKING', desc: 'Beat THE EYE three times.', stat: 'eyes', goal: 3, coins: 8 },
   { id: 'broken_1000', name: 'LANDFILL', desc: 'Break 1,000 pieces of debris.', stat: 'broken', goal: 1000, coins: 10 },
   { id: 'hard_eye', name: 'STARING BACK', desc: 'Beat THE EYE on Hard.', stat: 'hardEyes', goal: 1, coins: 15 },
+  { id: 'first_upgrade', name: 'AFTERMARKET', desc: 'Buy your first upgrade.', stat: 'upgrades', goal: 1, coins: 2 },
+  { id: 'level_10', name: 'STABLE ORBIT', desc: 'Reach level 10.', stat: 'level', goal: 10, coins: 8 },
   // secrets
   { id: 'clean_eye', name: 'NOT A SCRATCH', desc: 'Beat THE EYE without losing a ball in its sector.', stat: 'cleanEyes', goal: 1, coins: 12, secret: true },
-  { id: 'thank_you', name: 'THANK YOU', desc: 'Let 25 balls fall past the horizon.', stat: 'ballsEaten', goal: 25, coins: 5, secret: true }
+  { id: 'thank_you', name: 'THANK YOU', desc: 'Let 25 balls fall past the horizon.', stat: 'ballsEaten', goal: 25, coins: 5, secret: true },
+  { id: 'all_upgrades', name: 'NOTHING LEFT TO BOLT ON', desc: 'Buy every rank of every upgrade.', stat: 'upgrades', goal: UPGRADES.reduce((a, u) => a + (u.max || 1), 0), coins: 15, secret: true }
 ];
 // `save` is the record of finished runs; `s` the run going on now, or null.
 export function achievementStats(save, s) {
@@ -930,7 +999,9 @@ export function achievementStats(save, s) {
     hardEyes: add('hardEyes', s && s.difficulty === 'hard' ? r.eyes : 0),
     bestChain: Math.max(save.bestChain || 0, s ? s.bestChain : 0),
     bestSector: Math.max(save.bestSector || 0, s ? s.sector : 0),
-    bestScore: Math.max(save.best || 0, s ? Math.floor(s.score) : 0)
+    bestScore: Math.max(save.best || 0, s ? Math.floor(s.score) : 0),
+    level: levelFromXp(save.xp).level,
+    upgrades: UPGRADES.reduce((a, u) => a + (save['up_' + u.id] || 0), 0)
   };
 }
 

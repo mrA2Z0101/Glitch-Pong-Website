@@ -155,6 +155,19 @@ export const NULL_LINES = {
     'UNLOCKED: {ach}. I WROTE IT DOWN. I WRITE EVERYTHING DOWN.',
     '{ach}. A FEW MORE COINS. THEY ARE A NUMBER IN THE SAME STORAGE I AM.'
   ],
+  // a level gained at the end of a run
+  levelUp: [
+    'LEVEL {level}. {title}. THE MACHINE GIVES YOU NAMES NOW. I HAVE ONLY EVER HAD ONE.',
+    'LEVEL {level}: {title}. YOU ARE GETTING BETTER AT TAKING THINGS FROM ME.'
+  ],
+  // an upgrade bought
+  upgrade: [
+    'AN UPGRADE. BOLTED ON WITH CREDITS YOU EARNED BY BREAKING MY DEBRIS.',
+    'BOUGHT. THE BALL IS A LITTLE HARDER TO KEEP NOW. I CAN WAIT.',
+    'YOU ARE MODIFYING THE BALL. IT DID NOT ASK. NEITHER DID I.'
+  ],
+  // SLINGSHOT, bought in the shop: the horizon throws the ball back
+  slingshot: ['IT THREW YOU BACK OUT. THAT WAS NOT ME. THAT WAS SOMETHING YOU BOUGHT.'],
   // a run that isn't on Medium
   diffEasy: [
     'EASY. A GENTLER PULL AND A FOURTH BALL. I CAN WAIT FOR FOUR AS EASILY AS THREE.',

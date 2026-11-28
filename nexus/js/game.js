@@ -8,9 +8,11 @@
 // ═══════════════════════════════════════════════════════════════════════════
 import {
   TUNE, TAU, createRun, step, botInput, heatMultiplier, gapRadius, lagTarget, shiftLands, runRecap, recordRun,
-  ACHIEVEMENTS, achievementStats
+  ACHIEVEMENTS, achievementStats, UPGRADES, UPGRADE_TREE, runReward, levelTitle
 } from './rules.js';
-import { createAchievements, createTutor, mountKit, achievementStore, difficultyOf } from '../../glitchcade-kit.js?v=kit-2';
+import {
+  createAchievements, createTutor, mountKit, achievementStore, difficultyOf, levelFromXp, ranksOf, buyUpgrade
+} from '../../glitchcade-kit.js?v=kit-2';
 import { NULL_LINES, BALL_LINES, EXIT_FLICKER, AWAY_TITLE, pick } from './voice.js';
 import { Wallet, Save, Cabinet, Look, otherCabinets } from './wallet.js';
 import { createAudio } from './audio.js';
@@ -191,7 +193,7 @@ function context(extra) {
     input: input.kind, cabinet: Cabinet.active,
     sector: s ? s.sector : 1, quota: s ? s.quota : 0, score: s ? Math.floor(s.score) : 0,
     balls: s ? s.balls : 0, chain: s ? s.chain : 0, away: 0,
-    startBalls: s ? s.diff.balls : TUNE.BALLS, tutoring: !!tutor
+    startBalls: s ? s.startBalls : TUNE.BALLS, tutoring: !!tutor
   }, otherCabinets(), extra);
 }
 
@@ -319,6 +321,13 @@ function onEvent(s, e, live) {
       }
       break;
     }
+    case 'slingshot':
+      snd('loyal');
+      burst(x, y, C.amber, 20, 220);
+      float(x, y - 16, 'SLINGSHOT', C.amber, 22);
+      fx.shake = 0.3;
+      if (live) Null.say('slingshot', null, { chance: 0.6, force: true });
+      break;
     case 'loyal':
       snd('loyal');
       burst(x, y, C.text, 20, 220);
@@ -442,7 +451,7 @@ function show(id) {
 function startRun(opts = {}) {
   audio.init();
   save.runs++; Save.write();
-  run = createRun(Object.assign({ moods: save.moods, difficulty: save.difficulty }, opts));
+  run = createRun(Object.assign({ moods: save.moods, difficulty: save.difficulty, upgrades: save.upgradesOn ? ranksOf(UPGRADES, save) : {} }, opts));
   view = run; fx = newFx(); acc = 0; crashedThisRun = false; release();
   mode = 'play';
   // the guided first run: once, from sector 1, on Easy or Medium
@@ -472,7 +481,13 @@ function endRun() {
   const s = run;
   mode = 'over';
   const fresh = recordRun(save, s);
+  // what the run earned toward levels and upgrades
+  const reward = runReward(s), xpBefore = save.xp;
+  save.xp += reward.xp;
+  save.credits += reward.credits;
   Save.write();
+  const lvBefore = levelFromXp(xpBefore).level, lvNow = levelFromXp(save.xp).level;
+  $('oGain').innerHTML = kit.gainHtml({ xp: reward.xp, credits: reward.credits, before: xpBefore, after: save.xp, titleOf: levelTitle });
   endTutorView();
   ach.check(achievementStats(save, null));
   const r = runRecap(s);
@@ -489,7 +504,8 @@ function endRun() {
   $('oStats').innerHTML = chips.map(([k, v, hl]) => `<div class="sc${hl ? ' hl' : ''}"><i>${k}</i><b>${v}</b></div>`).join('');
   $('oCause').innerHTML = r.cause ? `LAST BALL: <b>${r.cause}</b>` : '';
   show('scrOver');
-  Null.say(fresh.best && r.score > 0 ? 'newBest' : 'gameOver', null, { force: true });
+  if (lvNow > lvBefore) { audio.sfx('power'); Null.say('levelUp', { level: lvNow, title: levelTitle(lvNow) }, { force: true }); }
+  else Null.say(fresh.best && r.score > 0 ? 'newBest' : 'gameOver', null, { force: true });
   ballSay('gameOver');
   refreshMenu();
 }
@@ -633,7 +649,7 @@ function hud() {
   set('vSector', String(s.sector).padStart(2, '0'));
   set('vRule', s.rule.name);
   set('vBits', s.eye ? `EYE ${Math.max(0, s.eye.hp)}/${s.eye.maxHp}` : `${Math.min(s.bits, s.quota)}/${s.quota}`);
-  set('vBalls', '●'.repeat(Math.max(0, s.balls)) + '○'.repeat(Math.max(0, s.diff.balls - s.balls)));
+  set('vBalls', '●'.repeat(Math.max(0, s.balls)) + '○'.repeat(Math.max(0, s.startBalls - s.balls)));
   // it relabels the counter for a moment when it takes one
   set('lBalls', fx.mine > 0 && view === run ? 'Mine +1' : 'Balls');
   $('hLives').classList.toggle('mine', fx.mine > 0 && view === run);
@@ -656,6 +672,7 @@ function hud() {
 function refreshCoins() { set('vCoins', String(Wallet.get().coins)); set('mCoins', String(Wallet.get().coins)); }
 function refreshMenu() {
   set('mBest', save.best.toLocaleString('en-US'));
+  set('mLevel', String(levelFromXp(save.xp).level));
   set('mSector', save.bestSector ? 'SECTOR ' + String(save.bestSector).padStart(2, '0') : '—');
   refreshCoins();
 }
@@ -1253,6 +1270,24 @@ function click() { audio.init(); audio.sfx('click'); }
 
 $('btnPlay').onclick = () => { click(); pickDifficulty(); };
 $('btnRetry').onclick = () => { click(); audio.bend(1, 18000); startRun({ difficulty: run ? run.difficulty : save.difficulty }); };
+function openShop() {
+  const level = levelFromXp(save.xp).level;
+  kit.shop({
+    tree: UPGRADE_TREE, upgrades: UPGRADES, save, level, title: levelTitle(level), enabled: save.upgradesOn,
+    onBuy: (id) => {
+      if (!buyUpgrade(UPGRADE_TREE, UPGRADES, id, save, level)) { audio.sfx('warn'); return; }
+      Save.write();
+      audio.sfx('power');
+      ach.check(achievementStats(save, null));
+      Null.say('upgrade', null, { chance: 0.5 });
+      openShop();
+    },
+    onToggle: () => { save.upgradesOn = !save.upgradesOn; Save.write(); openShop(); },
+    onBack: () => { refreshMenu(); show('scrMenu'); }
+  });
+  show('scrShop');
+}
+$('btnShop').onclick = () => { click(); openShop(); };
 $('btnAchv').onclick = () => { click(); kit.achievements({ ach, stats: achievementStats(save, null), onBack: () => show('scrMenu') }); show('scrAchv'); };
 $('btnSkipTut').onclick = () => { click(); endTutor(); resume(); };
 $('setTutorial').onclick = () => { click(); save.tutorialDone = !save.tutorialDone; Save.write(); refreshSettings(); };
@@ -1262,7 +1297,10 @@ $('btnRecord').onclick = () => {
   click();
   const m = Math.floor(save.seconds / 60);
   const best = (n) => (n ? n.toLocaleString('en-US') : '—');
+  const lv = levelFromXp(save.xp).level;
   const rows = [
+    ['Level', `${lv} · ${levelTitle(lv)}`, true], ['XP', save.xp.toLocaleString('en-US')], ['Credits', save.credits.toLocaleString('en-US')],
+    ['Upgrade ranks', `${UPGRADES.reduce((a, u) => a + save['up_' + u.id], 0)} / ${UPGRADES.reduce((a, u) => a + u.max, 0)}`],
     ['Best · Easy', best(save.bestEasy)], ['Best · Medium', best(save.bestMedium)], ['Best · Hard', best(save.bestHard), true],
     ['Deepest sector', save.bestSector || '—'], ['Runs', save.runs], ['Time in orbit', m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`],
     ['Pieces broken', save.broken], ['Best rally', save.bestChain], ['Close calls', save.grazes], ['Kills at x3', save.deepKills],
@@ -1309,7 +1347,7 @@ $('setReset').onclick = () => {
   if (performance.now() - resetArmed > 4000) { resetArmed = performance.now(); $('setReset').textContent = 'Sure? Press again'; return; }
   resetArmed = 0;
   // achievements are kept: they paid coins, and earning them again would pay again
-  const keep = { vol: save.vol, fx: save.fx, moods: save.moods, talk: save.talk, difficulty: save.difficulty, tutorialDone: save.tutorialDone };
+  const keep = { vol: save.vol, fx: save.fx, moods: save.moods, talk: save.talk, difficulty: save.difficulty, tutorialDone: save.tutorialDone, upgradesOn: save.upgradesOn };
   Save.reset(); Object.assign(save, Save.data, keep); Save.data = save; Save.write();
   $('setReset').textContent = 'Erase what it keeps';
   refreshMenu();
