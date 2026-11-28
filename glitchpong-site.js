@@ -709,11 +709,12 @@ const GlitchSave = (function() {
       return GlitchCosmetics.sanitize(v);
     },
     glitchcade_breakpoint_v1: (v) => (v && typeof v === "object" ? { sectors: Math.floor(num(v.sectors) || 0) } : null),
-    // Black-Hole Nexus (cabinet 03) and Signal Lost (cabinet 04): counts and
-    // switches only. Each game's js/rules.js cleans its record properly when
+    // Black-Hole Nexus (cabinet 03), Signal Lost (cabinet 04) and DEFRAG
+    // (cabinet 05): counts and switches only. Each game's js/rules.js cleans its record properly when
     // its page loads it.
     glitchcade_nexus_v1: (v) => cabinetRecord(v),
     glitchcade_signal_v1: (v) => cabinetRecord(v),
+    glitchcade_defrag_v1: (v) => cabinetRecord(v),
     // Breakpoint-only prizes bought at the counter; glitchcade-breakpoint-prizes.js owns the shape.
     glitchcade_breakpoint_prizes_v1: (v) => {
       if (!v || typeof v !== "object" || typeof GlitchBreakpointPrizes === "undefined") return null;

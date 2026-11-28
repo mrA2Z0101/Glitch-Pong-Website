@@ -11,7 +11,7 @@
 //   g.t            seconds played
 //   inp            held: left right up down a · pressed this frame: pl pr pu pd pa
 // ═══════════════════════════════════════════════════════════════════════════
-import { FRAGMENT_SECONDS, cleanInitials } from './glitchcade-state.js?v=floor-3';
+import { FRAGMENT_SECONDS, cleanInitials } from './glitchcade-state.js?v=floor-4';
 
 const W = 320, H = 240;
 const COL = { cyan: '#71efff', pink: '#ff58d9', purple: '#9a5dff', amber: '#ffd27a', green: '#50fa7b', red: '#ff4d6d', text: '#eef7ff', dim: '#5a4a8a' };
@@ -61,40 +61,8 @@ const firewall = {
   }
 };
 
-// ── 05 DEFRAG: steer each loose fragment into the bin of its own colour ──
-const BIN_COLS = [COL.cyan, COL.pink, COL.amber];
-const defrag = {
-  hint: 'MOVE: ◀ ▶ · ▼ DROPS — SORT FRAGMENTS INTO MATCHING BINS',
-  init(g) { return { piece: defragPiece(g), bins: [0, 0, 0], flash: 0 }; },
-  update(s, dt, inp, g) {
-    const p = s.piece;
-    if (inp.pl) p.col = Math.max(0, p.col - 1);
-    if (inp.pr) p.col = Math.min(2, p.col + 1);
-    s.flash = Math.max(0, s.flash - dt);
-    p.y += (inp.down ? 330 : 80 + g.t * 2.2) * dt;
-    if (p.y >= H - 44) {
-      if (p.kind === p.col) { g.add(1); g.blip('good'); s.bins[p.col]++; }
-      else { g.add(-1); g.blip('bad'); s.flash = 0.25; }
-      s.piece = defragPiece(g);
-    }
-  },
-  draw(s, ctx, g) {
-    const cw = W / 3;
-    BIN_COLS.forEach((c, i) => {
-      box(ctx, i * cw + 10, H - 40, cw - 20, 34, 'rgba(255,255,255,.06)');
-      box(ctx, i * cw + 10, H - 8, cw - 20, 3, c);
-      const fill = Math.min(6, s.bins[i] % 7);
-      for (let k = 0; k < fill; k++) box(ctx, i * cw + 14 + k * 13, H - 22, 10, 10, c);
-    });
-    const p = s.piece;
-    const jit = s.flash > 0 ? (g.rand() - 0.5) * 8 : 0;
-    box(ctx, p.col * cw + cw / 2 - 12 + jit, p.y - 12, 24, 12, BIN_COLS[p.kind]);
-    box(ctx, p.col * cw + cw / 2 - 12 + jit, p.y, 12, 6, BIN_COLS[p.kind]);
-  }
-};
-function defragPiece(g) {
-  return { col: Math.floor(g.rand() * 3), kind: Math.floor(g.rand() * 3), y: 34 };
-}
+// (DEFRAG was a fragment here until it became a whole game: cabinet 05, in
+// defrag/. Its cabinet was its own, so no other fragment moved.)
 
 // (BLACK-HOLE NEXUS was a fragment here until it became a whole game: cabinet
 // 03, in nexus/. SIGNAL LOST runs on the cabinet it left, 06.)
@@ -261,7 +229,6 @@ const missileDefense = {
 
 export const MICROGAMES = {
   firewall,
-  defrag,
   'stack-overflow': stackOverflow,
   'packet-hop': packetHop,
   'swarm-protocol': swarm,

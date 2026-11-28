@@ -7,22 +7,23 @@ import {
   rollDay, onlineCount, createFloorStore, todayStr
 } from '../glitchcade-state.js';
 
-test('cabinets 05–10 each have a ROM fragment', () => {
-  assert.deepEqual(REPAIRABLE_SLOTS, [5, 6, 7, 8, 9, 10]);
+test('cabinets 06–10 each have a ROM fragment', () => {
+  assert.deepEqual(REPAIRABLE_SLOTS, [6, 7, 8, 9, 10]);
   const idsSeen = new Set(Object.values(FRAGMENTS).map((f) => f.id));
-  assert.equal(idsSeen.size, 6, 'fragment ids are unique');
-  // cabinets 03 and 04 are whole games now; FIREWALL has the cabinet SIGNAL LOST's fragment left
+  assert.equal(idsSeen.size, 5, 'fragment ids are unique');
+  // cabinets 03 to 05 are whole games now; FIREWALL has the cabinet SIGNAL LOST's fragment left
   assert.equal(FRAGMENTS[3], undefined);
   assert.equal(FRAGMENTS[4], undefined);
+  assert.equal(FRAGMENTS[5], undefined);
   assert.equal(FRAGMENTS[6].id, 'firewall');
-  assert.ok(!idsSeen.has('black-hole-nexus') && !idsSeen.has('signal-lost'));
+  assert.ok(!idsSeen.has('black-hole-nexus') && !idsSeen.has('signal-lost') && !idsSeen.has('defrag'));
   for (const f of Object.values(FRAGMENTS)) assert.match(f.id, /^[a-z0-9_-]{1,40}$/, 'ids survive the save filter');
 });
 
 test('repairs get dearer and stay bounded', () => {
   assert.equal(repairCost(0), 15);
-  assert.equal(repairCost(5), 40);
-  assert.equal(repairCost(99), 40);
+  assert.equal(repairCost(4), 35);
+  assert.equal(repairCost(99), 35);
   assert.equal(repairCost(-3), 15);
 });
 
@@ -96,7 +97,7 @@ test('daily progress counts from the day\'s baseline and caps at the goal', () =
 
 test('Breakpoint coins are the wallet earnings nothing else explains', () => {
   const s = statSnapshot({ earned: 100, wins: 4 }, { wins: 6, matchesPlayed: 9, bossSurvivals: 2 }, { floorEarned: 25, hockey: { wins: 3 }, fragmentsPlayed: 7 });
-  assert.deepEqual(s, { gpWins: 6, gpMatches: 9, gpBoss: 2, bpCoins: 35, nxCoins: 0, sgCoins: 0, hockeyWins: 3, fragments: 7 });
+  assert.deepEqual(s, { gpWins: 6, gpMatches: 9, gpBoss: 2, bpCoins: 35, nxCoins: 0, sgCoins: 0, dfCoins: 0, hockeyWins: 3, fragments: 7 });
   assert.equal(statSnapshot({ earned: 5, wins: 4 }, {}, {}).bpCoins, 0, 'never negative');
 });
 
@@ -111,6 +112,12 @@ test('coins Black-Hole Nexus paid are counted apart from Breakpoint\'s', () => {
   assert.equal(both.sgCoins, 6);
   assert.equal(both.bpCoins, 15);
   assert.ok(DAILY_POOL.some((c) => c.parts.some((part) => part.stat === 'sgCoins')), 'a daily challenge sends you to cabinet 04');
+  // and DEFRAG's
+  const three = statSnapshot({ earned: 100, wins: 4 }, {}, { floorEarned: 25 }, { coins: 14 }, { coins: 6 }, { coins: 8 });
+  assert.equal(three.dfCoins, 8);
+  assert.equal(three.bpCoins, 7);
+  assert.equal(statSnapshot({ earned: 100 }, {}, {}, {}, {}, { coins: -5 }).dfCoins, 0);
+  assert.ok(DAILY_POOL.some((c) => c.parts.some((part) => part.stat === 'dfCoins')), 'a daily challenge sends you to cabinet 05');
   // every stat a challenge asks about is one the snapshot provides
   for (const c of DAILY_POOL) for (const part of c.parts) assert.ok(part.stat in s, `${c.id}: ${part.stat}`);
 });
@@ -146,7 +153,7 @@ test('sanitizeFloor drops junk and keeps good values', () => {
   };
   const clean = sanitizeFloor(dirty);
   assert.equal(clean.initials, 'XYA');
-  assert.deepEqual(clean.repaired, [5, 7], 'cabinets 03 and 04 are not ones you repair any more');
+  assert.deepEqual(clean.repaired, [7], 'cabinets 03 to 05 are not ones you repair any more');
   assert.equal(clean.chipUsed, true);
   assert.deepEqual(clean.scores, { 'signal-lost': [{ n: 'MEA', s: 12 }] });
   assert.deepEqual(clean.frag, { date: '2026-11-10', paid: { 'signal-lost': 4 } });
@@ -165,22 +172,24 @@ test('an older record follows the fragments as their cabinets become whole games
   // Saved before cabinet 03 became Black-Hole Nexus (no version, or version 1):
   // 03 was SIGNAL LOST, 04 FIREWALL, 06 the BLACK-HOLE NEXUS fragment.
   // Saved before cabinet 04 became Signal Lost (version 2): 04 FIREWALL, 06 SIGNAL LOST.
-  // Now: 06 is FIREWALL, and neither of the other two fragments has a cabinet.
+  // Saved before cabinet 05 became DEFRAG (version 3): 05 the DEFRAG fragment.
+  // Now: 06 is FIREWALL, and none of the other three fragments has a cabinet.
   assert.deepEqual(sanitizeFloor({ repaired: [3, 4] }).repaired, [6], 'FIREWALL moves to 06; SIGNAL LOST is a whole game now');
   assert.deepEqual(sanitizeFloor({ v: 1, repaired: [3, 6, 9] }).repaired, [9]);
-  assert.deepEqual(sanitizeFloor({ v: 1, repaired: [5] }).repaired, [5]);
+  assert.deepEqual(sanitizeFloor({ v: 1, repaired: [5] }).repaired, [], 'the DEFRAG fragment is a whole game now');
+  assert.deepEqual(sanitizeFloor({ v: 3, repaired: [5, 6, 8] }).repaired, [6, 8]);
   assert.deepEqual(sanitizeFloor({ v: 2, repaired: [4, 6, 7] }).repaired, [6, 7], 'FIREWALL to 06, the SIGNAL LOST fragment gone');
   assert.deepEqual(sanitizeFloor({ v: 2, repaired: [6] }).repaired, []);
   const moved = sanitizeFloor({ v: 2, repaired: [4], scores: { firewall: [{ n: 'AAA', s: 9 }] } });
-  assert.equal(moved.v, 3);
+  assert.equal(moved.v, 4);
   assert.deepEqual(moved.scores.firewall, [{ n: 'AAA', s: 9 }], 'its high scores go with it');
   assert.deepEqual(sanitizeFloor(moved).repaired, [6], 'and it only moves once');
-  assert.equal(onlineCount(moved), 5, 'the four finished games and the one repair');
+  assert.equal(onlineCount(moved), 6, 'the five finished games and the one repair');
 });
 
 test('a new day clears the daily parts and leaves the rest', () => {
   const f = defaultFloor();
-  f.repaired = [5];
+  f.repaired = [6];
   f.frag = { date: '2026-01-01', paid: { firewall: 6 } };
   f.daily = { date: '2026-01-01', base: { gpWins: 1 }, claimed: true };
   f.capsule = { date: '2026-01-01', bought: true };
@@ -191,19 +200,19 @@ test('a new day clears the daily parts and leaves the rest', () => {
   assert.equal(f.capsule.bought, false);
   assert.equal(f.hockey.paid, 0);
   assert.equal(f.hockey.wins, 8, 'lifetime wins survive');
-  assert.deepEqual(f.repaired, [5]);
-  assert.equal(onlineCount(f), 5);
+  assert.deepEqual(f.repaired, [6]);
+  assert.equal(onlineCount(f), 6);
 });
 
 test('the store round-trips through storage and survives a corrupt record', () => {
   const mem = {};
   const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); } };
   const store = createFloorStore(storage);
-  store.data.repaired.push(5);
+  store.data.repaired.push(6);
   store.data.initials = 'ZED';
   store.save();
   const again = createFloorStore(storage);
-  assert.deepEqual(again.data.repaired, [5]);
+  assert.deepEqual(again.data.repaired, [6]);
   assert.equal(again.data.initials, 'ZED');
   assert.equal(again.data.frag.date, todayStr());
   mem[FLOOR_KEY] = '{not json';
