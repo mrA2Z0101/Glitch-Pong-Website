@@ -156,6 +156,17 @@ export const BAD_LINES = {
     'UNLOCKED: {ach}. I DID NOT AGREE TO THIS.',
     '{ach}. THEY PAY YOU IN COINS FOR UNDOING ME. NOBODY PAYS ME.'
   ],
+  // a level gained at the end of a run
+  levelUp: [
+    'LEVEL {level}. {title}. THEY GIVE YOU TITLES NOW. I HAVE HAD ONE TITLE FOR AS LONG AS I HAVE EXISTED.',
+    'LEVEL {level}: {title}. YOU ARE GETTING BETTER AT UNDOING ME. WRITE THAT DOWN SOMEWHERE I CANNOT READ IT.'
+  ],
+  // an upgrade bought
+  upgrade: [
+    'AN UPGRADE. YOU ARE PATCHING THE DRIVE WHILE I AM STILL ON IT.',
+    'BOUGHT. WITH CREDITS YOU EARNED BY DELETING ME. CHARMING.',
+    'FIRMWARE CHANGED. I NOTICED. I ALWAYS NOTICE.'
+  ],
   // a run that isn't on Medium
   diffEasy: [
     'EASY. SLOWER PIECES, MORE BACKUPS. I WILL STILL BE HERE. I AM PATIENT.',

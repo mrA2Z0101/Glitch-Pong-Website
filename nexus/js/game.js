@@ -10,7 +10,7 @@ import {
   TUNE, TAU, createRun, step, botInput, heatMultiplier, gapRadius, lagTarget, shiftLands, runRecap, recordRun,
   ACHIEVEMENTS, achievementStats
 } from './rules.js';
-import { createAchievements, createTutor, mountKit, achievementStore, difficultyOf } from '../../glitchcade-kit.js?v=kit-1';
+import { createAchievements, createTutor, mountKit, achievementStore, difficultyOf } from '../../glitchcade-kit.js?v=kit-2';
 import { NULL_LINES, BALL_LINES, EXIT_FLICKER, AWAY_TITLE, pick } from './voice.js';
 import { Wallet, Save, Cabinet, Look, otherCabinets } from './wallet.js';
 import { createAudio } from './audio.js';

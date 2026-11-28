@@ -21,7 +21,7 @@
 // pieces appear there. Time is in seconds.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { difficultyOf, cleanDifficulty } from '../../glitchcade-kit.js?v=kit-1';
+import { difficultyOf, cleanDifficulty, levelFromXp } from '../../glitchcade-kit.js?v=kit-2';
 
 export const COLS = 10;
 export const HIDDEN = 2;              // rows above the visible well, where pieces appear
@@ -81,6 +81,44 @@ export const DIFFICULTY = {
   medium: { gravity: 1, lock: TUNE.LOCK, backups: TUNE.BACKUPS, glitch: 1, eye: TUNE.EYE_SHOTS, heat: 1 },
   hard: { gravity: 0.72, lock: 0.4, backups: 2, glitch: 0.7, eye: 8, heat: 0.7 }
 };
+
+// ── UPGRADES ── bought with credits from runs (the shop is glitchcade-kit.js's).
+// Each node needs the one above it in its branch; deeper ones need a player
+// level too. A run is built with { id: rank } (createRun's `upgrades`).
+// Ids are saved: never rename one.
+export const UPGRADES = [
+  { id: 'spare_backup', name: 'SPARE BACKUP', desc: '+1 backup at the start of a run.', cost: 200, max: 2 },
+  { id: 'boot_shield', name: 'BOOT SHIELD', desc: 'Every sector starts with a Phase Shield.', cost: 450, max: 1 },
+  { id: 'trim', name: 'DEEP RESTORE', desc: 'A top-out wipes two thirds of the well, not half.', cost: 700, max: 1 },
+  { id: 'cold_backup', name: 'COLD BACKUP', desc: 'The first top-out in each sector costs no backup.', cost: 1400, max: 1 },
+  { id: 'sticky', name: 'STICKY HEADS', desc: 'A landed piece waits 0.1 s longer before it locks.', cost: 150, max: 3 },
+  { id: 'quick_step', name: 'QUICK STEP', desc: 'The glitch step charges 1.5 s faster.', cost: 300, max: 3 },
+  { id: 'early_warning', name: 'EARLY WARNING', desc: 'Glitch warnings show 25% longer.', cost: 600, max: 2 },
+  { id: 'underclock', name: 'UNDERCLOCK', desc: 'Pieces fall 8% slower.', cost: 1000, max: 2 },
+  { id: 'power_luck', name: 'POWER CELLS', desc: 'Power cells turn up 30% more often.', cost: 150, max: 3 },
+  { id: 'combo', name: 'CONTIGUOUS WRITES', desc: 'Combos score 25% more.', cost: 350, max: 3 },
+  { id: 'preheat', name: 'PREHEAT', desc: 'Every sector starts at 20% Heat or more.', cost: 650, max: 1 },
+  { id: 'data_miner', name: 'DATA MINER', desc: '+15% XP and credits from every run.', cost: 1200, max: 2 }
+];
+export const UPGRADE_TREE = [
+  { name: 'STORAGE', nodes: ['spare_backup', 'boot_shield', 'trim', 'cold_backup'] },
+  { name: 'CONTROL', nodes: ['sticky', 'quick_step', 'early_warning', 'underclock'] },
+  { name: 'SCORE', nodes: ['power_luck', 'combo', 'preheat', 'data_miner'] }
+];
+const U = (s, id) => (s.up && s.up[id]) || 0;
+
+// What a run earns toward levels and upgrades. Scaled by the difficulty, like the score.
+export function runReward(s) {
+  const st = s.stats, k = (s.scoreMult || 1) * (1 + 0.15 * U(s, 'data_miner'));
+  return {
+    xp: Math.round((50 + 100 * st.sectors + 20 * st.lines + 150 * st.eyes + 60 * st.quads) * k),
+    credits: Math.round((25 * st.sectors + 2 * st.lines + 40 * st.eyes) * k)
+  };
+}
+// The name of each level, three levels to a name.
+export const LEVEL_TITLES = ['LOOSE FRAGMENT', 'SCATTERED FILE', 'SLOW READER', 'CLUSTER SORTER', 'BLOCK MOVER',
+  'SECTOR SWEEPER', 'DISK DOCTOR', 'HEAD WHISPERER', 'BAD SECTOR HUNTER', 'CONTIGUOUS'];
+export const levelTitle = (level) => LEVEL_TITLES[Math.min(LEVEL_TITLES.length - 1, Math.floor((Math.max(1, level) - 1) / 3))];
 
 // What the drive pays into the Glitchcade's wallet: the same as the other cabinets.
 export const COINS = { sector: 2, eye: 10, lair: 10 };
@@ -195,9 +233,13 @@ export function createRun(opts = {}) {
   const seed = opts.seed === undefined ? (Math.random() * 2 ** 31) | 0 : opts.seed;
   const difficulty = cleanDifficulty(opts.difficulty);
   const diff = DIFFICULTY[difficulty];
+  const up = Object.assign({}, opts.upgrades || {});
+  const R = (id) => up[id] || 0;
   const s = {
     seed, rng: mulberry32(seed),
-    difficulty, diff, scoreMult: difficultyOf(difficulty).score,
+    difficulty, diff, scoreMult: difficultyOf(difficulty).score, up,
+    lockDelay: diff.lock + 0.1 * R('sticky'), warnMult: 1 + 0.25 * R('early_warning'), fallMult: diff.gravity * (1 + 0.08 * R('underclock')),
+    coldUsed: false,
     n: 0, tier: 0, rule: 'standard', name: '', rows: 20, H: 20 + HIDDEN,
     board: [], pw: [],
     piece: null, hold: null, holdUsed: false,
@@ -206,7 +248,7 @@ export function createRun(opts = {}) {
     t: 0, sectorT: 0,
     score: 0, lines: 0, combo: -1, b2b: false,
     heat: 0, critical: false,
-    backups: diff.backups,
+    backups: diff.backups + R('spare_backup'),
     stepCool: 0, shield: false, strike: false,
     glitchT: TUNE.GLITCH_EVERY, glitch: null, packetT: 0,
     spreadT: TUNE.SPREAD_EVERY, spread: null,
@@ -240,6 +282,9 @@ function beginSector(s, n) {
   s.phase = 'intro'; s.phaseT = TUNE.INTRO; s.sectorT = 0;
   s.glitch = null; s.packetT = 0; s.spread = null; s.spreadT = TUNE.SPREAD_EVERY;
   s.glitchT = TUNE.GLITCH_EVERY * s.diff.glitch;
+  s.coldUsed = false;
+  if (U(s, 'boot_shield')) s.shield = true;
+  if (U(s, 'preheat') && s.heat < 20) s.heat = 20;
   s.eye = null; s.eyePaid = false; s.lairT = TUNE.LAIR_FIRST;
   s.junk = null; s.junkT = TUNE.JUNK_FIRST;
   s.cascade = null; s.cascadeT = TUNE.CASCADE_FIRST;
@@ -279,7 +324,7 @@ function deal(s) {
   s.dealt++;
   s.lastKind = item.k;
   // now and then one block of a piece is a power cell
-  if (s.n > 1 && s.rng() < TUNE.POWER_CHANCE) item.power = { i: Math.floor(s.rng() * 4), kind: ['shield', 'strike', 'split'][Math.floor(s.rng() * 3)] };
+  if (s.n > 1 && s.rng() < TUNE.POWER_CHANCE * (1 + 0.3 * U(s, 'power_luck'))) item.power = { i: Math.floor(s.rng() * 4), kind: ['shield', 'strike', 'split'][Math.floor(s.rng() * 3)] };
   return item;
 }
 function otherKind(s, k) {
@@ -350,7 +395,7 @@ function glitchStep(s, dir) {
       const through = d === 2 || !fits(s, p, p.rot, p.x + dir, p.y);
       p.x += dir * d; p.lastMove = dir;
       touched(p);
-      s.stepCool = TUNE.STEP_COOL;
+      s.stepCool = TUNE.STEP_COOL - 1.5 * U(s, 'quick_step');
       s.stats.steps++;
       emit(s, 'step', { dir, d, through });
       return true;
@@ -465,7 +510,7 @@ function clearRows(s, cascade) {
   if (b2b) pts *= TUNE.B2B;
   s.b2b = quad;
   s.combo++;
-  pts += TUNE.COMBO * s.combo * ((s.n - 1) % SECTORS.length + 1);
+  pts += TUNE.COMBO * (1 + 0.25 * U(s, 'combo')) * s.combo * ((s.n - 1) % SECTORS.length + 1);
   pts = Math.round(pts * mult);
   if (cascade) pts += TUNE.CASCADE * n;
   if (close) pts += TUNE.CLOSE_CALL * ((s.n - 1) % SECTORS.length + 1);
@@ -495,16 +540,19 @@ function power(s, kind) {
 // The stack reached the top. A backup restores the drive: the top half of
 // the well is wiped and you go on. A Phase Shield does it for free.
 function topOut(s, cause) {
-  const shielded = s.shield;
-  if (shielded) { s.shield = false; s.stats.shields++; }
+  // COLD BACKUP takes the first one in a sector; a Phase Shield the next
+  const cold = U(s, 'cold_backup') && !s.coldUsed;
+  const shielded = cold || s.shield;
+  if (cold) s.coldUsed = true;
+  else if (shielded) { s.shield = false; s.stats.shields++; }
   else { s.backups--; s.stats.topOuts++; s.stats.cause = cause; }
   s.combo = -1; s.b2b = false;
-  const wipe = HIDDEN + Math.floor(s.rows / 2);
+  const wipe = HIDDEN + Math.floor(s.rows * (U(s, 'trim') ? 2 / 3 : 1 / 2));
   for (let y = 0; y < wipe; y++) { s.board[y] = emptyRow(); s.pw[y] = emptyRow(); }
   s.piece = null;
   s.glitch = null; s.spread = null; s.junk = null; s.cascade = null; s.train = null;
   if (!shielded) addHeat(s, -TUNE.HEAT_LOSS);
-  emit(s, shielded ? 'shieldUsed' : 'topOut', { backups: s.backups, cause });
+  emit(s, shielded ? 'shieldUsed' : 'topOut', { backups: s.backups, cause, cold });
   if (s.backups <= 0) { s.phase = 'over'; emit(s, 'gameOver', {}); return; }
   spawn(s);
 }
@@ -515,7 +563,7 @@ function sectorClear(s) {
   const coins = lair ? COINS.lair : COINS.sector;
   const bonus = addScore(s, 500 + 100 * n);
   // a backup back every third sector, up to the most you can carry
-  const extra = n % 3 === 0 && s.backups < Math.max(TUNE.MAX_BACKUPS, s.diff.backups);
+  const extra = n % 3 === 0 && s.backups < Math.max(TUNE.MAX_BACKUPS, s.diff.backups + U(s, 'spare_backup'));
   if (extra) s.backups++;
   s.stats.sectors++;
   s.stats.coins += coins;
@@ -573,7 +621,7 @@ function planGlitch(s) {
   if (!options.length) return;
   let r = s.rng() * options.reduce((a, o) => a + o[1], 0), kind = options[0][0];
   for (const [k, w] of options) { r -= w; if (r <= 0) { kind = k; break; } }
-  const g = { kind, t: TUNE.WARN[kind], warn: TUNE.WARN[kind] };
+  const g = { kind, t: TUNE.WARN[kind] * s.warnMult, warn: TUNE.WARN[kind] * s.warnMult };
   if (kind === 'corrupt') g.cell = pick(s, normalCells(s));
   else if (kind === 'shift') { g.y = pick(s, shiftableRows(s)); g.dir = s.rng() < 0.5 ? -1 : 1; }
   else if (kind === 'teleport') { g.dx = pick(s, teleportMoves(s)); g.id = s.piece.id; }
@@ -624,7 +672,7 @@ function planSpread(s) {
     }
   }
   if (!pairs.length || from.length >= TUNE.CORRUPT_MAX) return;
-  s.spread = Object.assign(pick(s, pairs), { t: TUNE.SPREAD_WARN, warn: TUNE.SPREAD_WARN });
+  s.spread = Object.assign(pick(s, pairs), { t: TUNE.SPREAD_WARN * s.warnMult, warn: TUNE.SPREAD_WARN * s.warnMult });
   emit(s, 'spreadWarn', { to: s.spread.to });
 }
 function doSpread(s) {
@@ -801,7 +849,7 @@ export function step(s, input, dt) {
     }
     const soft = !!(input && input.soft);
     p.fallT += dt * (soft ? TUNE.SOFT : 1);
-    const g = gravity(s.n) * s.diff.gravity;
+    const g = gravity(s.n) * s.fallMult;
     while (p.fallT >= g && s.piece === p) {
       p.fallT -= g;
       if (fits(s, p, p.rot, p.x, p.y + 1)) {
@@ -813,7 +861,7 @@ export function step(s, input, dt) {
     p.grounded = !fits(s, p, p.rot, p.x, p.y + 1);
     if (p.grounded) {
       p.lockT += dt;
-      if (p.lockT >= s.diff.lock) lock(s);
+      if (p.lockT >= s.lockDelay) lock(s);
     } else p.lockT = 0;
   } else spawn(s);
   if (s.phase !== 'play') return;
@@ -1017,8 +1065,10 @@ export function runRecap(s) {
 // ═══════════════════════════════════════════════════════════════════════════
 export const SAVE_KEY = 'glitchcade_defrag_v1';
 export const TOUCH_MODES = ['buttons', 'gestures'];
+const DEFAULT_RANKS = {};
 export function defaultSave() {
   return {
+    ...DEFAULT_RANKS,
     v: 1,
     best: 0, bestSector: 0,
     runs: 0,
@@ -1036,10 +1086,14 @@ export function defaultSave() {
     vol: 70, fx: true, moods: true, talk: true, ghost: true,
     touch: 'buttons',     // touch screens: on-screen buttons, or gestures on the well only
     difficulty: 'medium', // the last one picked
-    tutorialDone: false   // the guided first run has been finished or skipped
+    tutorialDone: false,  // the guided first run has been finished or skipped
+    xp: 0, credits: 0,    // levels, and what the upgrades are bought with
+    upgradesOn: true      // runs use the upgrades bought (off: the game as made)
   };
 }
-const COUNTS = ['best', 'bestSector', 'runs', 'lines', 'quads', 'topOuts', 'sectors', 'eyes', 'staring', 'restored', 'coins', 'seconds',
+// each upgrade's rank, flat, so the save export carries it
+for (const u of UPGRADES) DEFAULT_RANKS['up_' + u.id] = 0;
+const COUNTS = ['xp', 'credits', ...Object.keys(DEFAULT_RANKS), 'best', 'bestSector', 'runs', 'lines', 'quads', 'topOuts', 'sectors', 'eyes', 'staring', 'restored', 'coins', 'seconds',
   'bestEasy', 'bestMedium', 'bestHard', 'quarantined', 'closeCalls', 'maxCombo', 'steps', 'powers', 'criticals', 'glitches', 'hardRestored', 'cleanRestored'];
 export const bestKey = (difficulty) => 'best' + cleanDifficulty(difficulty)[0].toUpperCase() + cleanDifficulty(difficulty).slice(1);
 const int = (v, lo = 0, hi = 1e9) => { const n = Number(v); return Number.isFinite(n) ? clamp(Math.floor(n), lo, hi) : lo; };
@@ -1052,6 +1106,8 @@ export function sanitizeSave(v) {
   out.touch = TOUCH_MODES.includes(v.touch) ? v.touch : 'buttons';
   out.difficulty = cleanDifficulty(v.difficulty);
   out.tutorialDone = !!v.tutorialDone;
+  out.upgradesOn = v.upgradesOn === undefined ? true : !!v.upgradesOn;
+  for (const u of UPGRADES) out['up_' + u.id] = int(v['up_' + u.id], 0, u.max);
   return out;
 }
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1079,6 +1135,9 @@ export const ACHIEVEMENTS = [
   { id: 'hard_restored', name: 'BAD SECTOR, GOOD RUN', desc: 'Restore the drive on Hard.', stat: 'hardRestored', goal: 1, coins: 15 },
   // secrets
   { id: 'clean_restored', name: 'ZERO REDUNDANCY', desc: 'Restore the drive without losing a backup.', stat: 'cleanRestored', goal: 1, coins: 15, secret: true },
+  { id: 'first_upgrade', name: 'FIRMWARE UPDATE', desc: 'Buy your first upgrade.', stat: 'upgrades', goal: 1, coins: 2 },
+  { id: 'level_10', name: 'SENIOR TECHNICIAN', desc: 'Reach level 10.', stat: 'level', goal: 10, coins: 8 },
+  { id: 'all_upgrades', name: 'FULLY OPTIMISED', desc: 'Buy every rank of every upgrade.', stat: 'upgrades', goal: UPGRADES.reduce((a, u) => a + (u.max || 1), 0), coins: 15, secret: true },
   { id: 'second_pass', name: 'SECOND PASS', desc: 'Keep going past the tenth sector and reach the eleventh.', stat: 'bestSector', goal: 11, coins: 6, secret: true }
 ];
 // `save` is the record of finished runs; `s` the run going on now, or null.
@@ -1092,7 +1151,9 @@ export function achievementStats(save, s) {
     maxCombo: Math.max(save.maxCombo || 0, r ? r.maxCombo : 0),
     bestSector: Math.max(save.bestSector || 0, s ? s.n : 0),
     // these three are counted by the page the moment the tenth sector clears
-    restored: save.restored || 0, hardRestored: save.hardRestored || 0, cleanRestored: save.cleanRestored || 0
+    restored: save.restored || 0, hardRestored: save.hardRestored || 0, cleanRestored: save.cleanRestored || 0,
+    level: levelFromXp(save.xp).level,
+    upgrades: UPGRADES.reduce((a, u) => a + (save['up_' + u.id] || 0), 0)
   };
 }
 // Folds the tenth sector being cleared into the record (the run may go on).

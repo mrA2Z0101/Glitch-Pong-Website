@@ -728,7 +728,8 @@ test('the page loads the arcade\'s shared files at the arcade\'s versions, and i
   assert.ok(html.includes('id="setPad"'), 'a setting for where the pad sits');
   assert.ok(html.includes('id="scrWon"'), 'a screen for beating the game');
   assert.ok(html.includes('id="btnAchv"') && html.includes('id="setTutorial"') && html.includes('id="btnSkipTut"'), 'achievements, the tutorial again, and a way out of it');
-  assert.ok(src('signal/js/rules.js').includes("from '../../glitchcade-kit.js?v=kit-1'"), 'the kit at the version DEFRAG loads');
+  const kitV = src('defrag/js/rules.js').match(/glitchcade-kit\.js\?v=([\w-]+)/)[1];
+  assert.ok(src('signal/js/rules.js').includes(`from '../../glitchcade-kit.js?v=${kitV}'`), 'the kit at the version DEFRAG loads');
   // every maze has music, and every file is one the other cabinets already ship
   const audio = src('signal/js/audio.js');
   for (const m of R.MAZES) assert.match(audio, new RegExp(`\\n  ${m.rule}: \\[`), `music for ${m.name}`);
