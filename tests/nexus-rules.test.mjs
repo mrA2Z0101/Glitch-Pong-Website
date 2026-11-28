@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as R from '../nexus/js/rules.js';
 import { NULL_LINES, BALL_LINES, EXIT_FLICKER, pick, fill } from '../nexus/js/voice.js';
+import { createAchievements, DIFFICULTY_IDS } from '../glitchcade-kit.js';
 
 // Black-Hole Nexus (cabinet 03), a glitched take on the spin-and-thrust rock
 // shooter: the rules in nexus/js/rules.js and the two voices in nexus/js/voice.js. The run is played here by the same bot that
@@ -44,8 +45,8 @@ const debris = (s, size, o) => {
 };
 const pieces = (s, size) => s.objs.filter((o) => o.kind === 'debris' && (size === undefined || o.size === size));
 // the bot, deciding twenty times a second like the page's attract mode
-function botRun(seed, maxSeconds, skill = 1) {
-  const s = R.createRun({ seed });
+function botRun(seed, maxSeconds, skill = 1, opts = {}) {
+  const s = R.createRun(Object.assign({ seed }, opts));
   let hold = {}, n = 0;
   const events = advance(s, maxSeconds, (st) => { if (n++ % 3 === 0) hold = R.botInput(st, skill); return hold; });
   return { s, events };
@@ -523,7 +524,8 @@ test('the save: junk is dropped, runs are folded in, bests only go up', () => {
   advance(s, 120);
   s.score = 900;
   let fresh = R.recordRun(save, s);
-  assert.deepEqual(fresh, { best: true, sector: true });
+  assert.deepEqual(fresh, { best: true, sector: true, bestHere: true });
+  assert.equal(save.bestMedium, 900, 'the best on that difficulty too');
   assert.equal(save.best, 900);
   assert.equal(save.ballsLost, TUNE.BALLS);
   s.score = 10;
@@ -531,12 +533,120 @@ test('the save: junk is dropped, runs are folded in, bests only go up', () => {
   assert.equal(fresh.best, false);
   assert.equal(save.best, 900);
   assert.equal(save.ballsLost, TUNE.BALLS * 2);
+  // the new fields: a difficulty that is one of the three, and the lesson not yet done
+  assert.equal(R.defaultSave().tutorialDone, false);
+  assert.equal(R.defaultSave().difficulty, 'medium');
+  const odd = R.sanitizeSave({ difficulty: 'impossible', tutorialDone: 'yes', bestHard: 77.5, deepKills: -4 });
+  assert.equal(odd.difficulty, 'medium');
+  assert.equal(odd.tutorialDone, true);
+  assert.equal(odd.bestHard, 77);
+  assert.equal(odd.deepKills, 0);
+  assert.equal(R.sanitizeSave({ difficulty: 'hard' }).difficulty, 'hard');
+});
+
+// ── difficulty and achievements ──
+test('Easy, Medium and Hard: gentler and kinder, the game as made, faster and meaner', () => {
+  assert.deepEqual(Object.keys(R.DIFFICULTY), DIFFICULTY_IDS);
+  const [e, m, h] = DIFFICULTY_IDS.map((difficulty) => R.createRun({ seed: 3, difficulty }));
+  assert.equal(R.createRun({ seed: 3 }).difficulty, 'medium', 'Medium if none is given');
+  assert.equal(R.createRun({ seed: 3, difficulty: 'impossible' }).difficulty, 'medium');
+  assert.deepEqual([e.balls, m.balls, h.balls], [4, TUNE.BALLS, 2]);
+  // Medium is TUNE exactly
+  const md = R.DIFFICULTY.medium;
+  assert.deepEqual([md.pull, md.speed, md.debris, md.eyeHp, md.gaze, md.gap, md.inv, md.power], [1, 1, 1, 1, 1, 0, TUNE.RESPAWN_INV, TUNE.POWER_CHANCE]);
+  assert.ok(e.diff.pull < 1 && h.diff.pull > 1, 'the hole pulls less on Easy, more on Hard');
+  assert.ok(e.diff.speed < 1 && h.diff.speed > 1 && e.diff.debris < 1 && h.diff.debris > 1);
+  assert.ok(e.diff.inv > md.inv && h.diff.inv < md.inv);
+  // THE EYE: fewer shots and a wider gap on Easy, more and narrower on Hard
+  const eyes = DIFFICULTY_IDS.map((difficulty) => R.createRun({ seed: 3, difficulty, sector: 5 }).eye);
+  const spec = R.eyeSpec(5);
+  assert.equal(eyes[1].hp, spec.hp);
+  assert.equal(eyes[1].gapHalf, spec.gapHalf);
+  assert.ok(eyes[0].hp < spec.hp && eyes[2].hp > spec.hp);
+  assert.ok(eyes[0].gapHalf > spec.gapHalf && eyes[2].gapHalf < spec.gapHalf);
+  assert.ok(eyes[2].gapHalf * 2 > TUNE.BALL_R * 8, 'even on Hard the gap is a good deal wider than the ball');
+  assert.ok(eyes[0].gazeW < eyes[1].gazeW && eyes[2].gazeW > eyes[1].gazeW);
+  // the same kill scores x0.75, x1 and x1.5
+  const pts = DIFFICULTY_IDS.map((difficulty) => {
+    const s = playing({ difficulty });
+    place(s, 0, 240, Math.PI / 2);
+    debris(s, 1, { x: 240, y: 80 });
+    return advance(s, 0.3, { fire: true }).find((x) => x.type === 'break').pts;
+  });
+  const base = R.points(TUNE.PIECE[1], 240, 0, 1);
+  assert.deepEqual(pts, [Math.round(base * 0.75), base, Math.round(base * 1.5)]);
+  // Hard is still fair: the bot clears sectors on it and beats THE EYE at a human pace
+  const hard = [1, 2, 3, 4, 5, 6].map((seed) => botRun(seed, 420, 1, { difficulty: 'hard' }).s);
+  const reached = hard.map((s) => s.sector);
+  assert.ok(hard.every((s) => s.stats.sectors >= 1), `every Hard run salvages a sector: ${reached}`);
+  assert.ok(hard.filter((s) => s.stats.eyes >= 1).length >= 2, `and some of them beat THE EYE: ${reached}`);
+});
+
+test('the achievements: ids that survive the save, goals the game can reach, and they unlock mid-run', () => {
+  const ids = R.ACHIEVEMENTS.map((a) => a.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(R.ACHIEVEMENTS.length >= 16 && R.ACHIEVEMENTS.length <= 18);
+  assert.equal(R.ACHIEVEMENTS.filter((a) => a.secret).length, 2, 'two secrets');
+  const stats = R.achievementStats(R.defaultSave(), null);
+  for (const a of R.ACHIEVEMENTS) {
+    assert.match(a.id, /^[a-z0-9_-]{1,40}$/);
+    assert.ok(a.stat in stats, `${a.id}: ${a.stat} is something the game counts`);
+    assert.ok(a.goal >= 1 && a.name === a.name.toUpperCase() && a.desc.length <= 80, a.id);
+    assert.ok(a.coins === undefined || (a.coins >= 2 && a.coins <= 15), `${a.id}: pays 2 to 15`);
+  }
+  // a run in progress counts toward them as it goes
+  const save = R.defaultSave();
+  const s = playing({ sector: 5, difficulty: 'hard' });
+  s.eye.lidT = 1e9; s.eye.gazeW = 0; s.eye.gazeTh = Math.PI; s.eye.hp = 1;
+  place(s, 0, 150);
+  advance(s, 0.6, { fire: true });
+  assert.equal(s.stats.eyes, 1);
+  const live = R.achievementStats(save, s);
+  assert.equal(live.bestSector, 5);
+  assert.equal(live.hardEyes, 1, 'THE EYE beaten on Hard');
+  assert.equal(live.cleanEyes, 1, 'and without losing a ball');
+  const store = () => ({ v: null, read() { return this.v; }, write(x) { this.v = x; } });
+  const got = createAchievements('nexus', R.ACHIEVEMENTS, { store: store() }).check(live).map((a) => a.id);
+  for (const id of ['eye', 'hard_eye', 'clean_eye']) assert.ok(got.includes(id), id);
+  // the counters each come from something that happens in a run
+  const k = playing();
+  place(k, 0, 110, Math.PI / 2);
+  debris(k, 1, { x: 110, y: 80 });
+  advance(k, 0.3, { fire: true });
+  assert.equal(k.stats.deepKills, 1, 'a kill from inside the x3 ring');
+  k.heat = 95;
+  place(k, 0, 240, 0);
+  advance(k, 0.1, { thrust: true });
+  assert.equal(k.stats.criticals, 1);
+  place(k, 0, TUNE.R_OUT - 3, 0);
+  k.ball.vx = 200;
+  advance(k, 0.1);
+  assert.equal(k.stats.wraps, 1);
+  // folded into the save at the end of a run
+  const after = R.defaultSave();
+  R.recordRun(after, k);
+  assert.deepEqual([after.deepKills, after.criticals, after.wraps, after.broken], [1, 1, 1, 1]);
+  // a whole bot run unlocks a good handful
+  const run = botRun(2, 420);
+  const whole = R.defaultSave();
+  R.recordRun(whole, run.s);
+  const many = createAchievements('nexus', R.ACHIEVEMENTS, { store: store() }).check(R.achievementStats(whole, null));
+  assert.ok(many.length >= 8, `a full run unlocks ${many.length}: ${many.map((a) => a.id)}`);
+});
+
+test('the guided first run has a step for each control, Heat, the warnings, THE EYE and the hole', () => {
+  const game = src('nexus/js/game.js');
+  for (const id of ['turn', 'thrust', 'fire', 'hole', 'bands', 'wrap', 'heat', 'warn', 'rules', 'eye']) assert.match(game, new RegExp(`id: '${id}'`), `a step for ${id}`);
+  assert.match(game, /createTutor\(/);
+  assert.match(game, /tutorialDone/);
+  assert.match(game, /createAchievements\('nexus'/);
 });
 
 // ── the two voices ──
 const FULL = {
   runs: 7, next: 8, ballsLost: 21, ballsEaten: 9, best: 5000, coins: 44, hour: 2, input: 'touch', cabinet: true,
-  pongRally: 41, pongWins: 3, pongLosses: 5, bpSectors: 12, sector: 4, quota: 16, score: 1234, balls: 2, chain: 10, away: 12
+  pongRally: 41, pongWins: 3, pongLosses: 5, bpSectors: 12, sector: 4, quota: 16, score: 1234, balls: 2, chain: 10, away: 12,
+  ach: 'NOBODY ON THE OTHER SIDE', startBalls: 3, tutoring: true
 };
 
 test('NULL talks in capitals, the ball in lower case, and no line is left with a hole in it', () => {
@@ -609,6 +719,7 @@ test('the page loads the arcade\'s shared files at the arcade\'s versions', () =
   assert.ok(html.indexOf('src="../glitchpong-cosmetics.js') < html.indexOf('src="js/game.js'), 'skins are loaded before the game asks for them');
   assert.match(html, /id="game"/, 'the arcade checks for this before it shows the frame');
   for (const k of ['left', 'right', 'thrust', 'fire']) assert.ok(html.includes(`data-k="${k}"`), `a touch button for ${k}`);
+  for (const id of ['btnAchv', 'setTutorial', 'btnSkipTut']) assert.ok(html.includes(`id="${id}"`), `the page has ${id}`);
   // the music and the Eye are the other cabinets' files
   const audio = src('nexus/js/audio.js'), game = src('nexus/js/game.js');
   for (const m of [...audio.matchAll(/'\.\.\/([^']+\.mp3)'/g), ...game.matchAll(/'\.\.\/([^']+\.png)'/g)]) {
