@@ -259,7 +259,7 @@ body.portrait .kit-grid{grid-template-columns:1fr 1fr;max-height:62vh}
 body.portrait .kit-diff{width:min(520px,90vw)}
 body.portrait .kit-diff button small{font-size:17px}
 body.portrait:has(#scrDiff.on) #nullLine, body.portrait:has(#scrAchv.on) #nullLine{display:none}
-@media (max-width:700px){#kitToasts{top:6px;left:50%;right:auto;transform:translateX(-50%);width:min(340px,90vw)}.kit-toast{font-size:14px}}
+@media (max-width:700px){#kitToasts{top:6px;left:50%;right:auto;transform:translateX(-50%);width:min(340px,90vw)}.kit-toast{font-size:14px}.kit-toast:not(:last-child){display:none}}
 body.portrait .kit-ach h3{font-size:12px}
 body.portrait .kit-ach p{font-size:15px}
 `;
