@@ -11,8 +11,8 @@ import {
   ACHIEVEMENTS, achievementStats, UPGRADES, UPGRADE_TREE, runReward, levelTitle
 } from './rules.js';
 import {
-  createAchievements, createTutor, mountKit, achievementStore, difficultyOf, levelFromXp, ranksOf, buyUpgrade
-} from '../../glitchcade-kit.js?v=kit-2';
+  createAchievements, createTutor, mountKit, achievementStore, difficultyOf, levelFromXp, ranksOf, buyUpgrade, drawCountdown
+} from '../../glitchcade-kit.js?v=kit-3';
 import { NULL_LINES, BALL_LINES, EXIT_FLICKER, AWAY_TITLE, pick } from './voice.js';
 import { Wallet, Save, Cabinet, Look, otherCabinets } from './wallet.js';
 import { createAudio } from './audio.js';
@@ -38,7 +38,7 @@ if (Save.fresh && window.matchMedia && window.matchMedia('(prefers-reduced-motio
 const fxFull = () => save.fx;
 
 // ── difficulty, achievements and the guided first run (glitchcade-kit.js) ──
-const kit = mountKit({ screens: stage, stage, sfx: () => { audio.init(); audio.sfx('click'); } });
+const kit = mountKit({ screens: stage, stage, sfx: () => { audio.init(); audio.sfx('click'); }, hover: () => audio.sfx('hover') });
 const ach = createAchievements('nexus', ACHIEVEMENTS, {
   store: achievementStore,
   // an unlock pays into the wallet, and counts as coins this cabinet paid
@@ -171,7 +171,7 @@ let settingsFrom = 'scrMenu';
 function newFx() {
   return {
     parts: [], floats: [], trail: [], ghost: null, shake: 0, glitch: 0, flash: 0, panic: 0,
-    banner: null, stolen: 0, mine: 0, bubble: null, count: 0, eyeFlash: 0, deflect: 0
+    banner: null, stolen: 0, mine: 0, bubble: null, count: 0, eyeFlash: 0, deflect: 0, go: 0
   };
 }
 let fx = newFx();
@@ -275,7 +275,7 @@ function onEvent(s, e, live) {
       if (fxFull() && save.talk && !s.eye && ((e.sector === 3 && !save.crashSeen) || (e.sector > 3 && !crashedThisRun && Math.random() < 0.06))) startCrash();
       break;
     }
-    case 'go': if (live) audio.countdown('GO'); break;
+    case 'go': if (live) { audio.countdown('GO'); fx.go = 0.7; } break;
     case 'shot': snd('shot'); if (live) lesson.shots++; break;
     case 'break': {
       snd('break', e.size, e.chain);
@@ -284,12 +284,12 @@ function onEvent(s, e, live) {
       float(x, y - 10, '+' + e.pts, e.band === 3 ? C.pink : e.band === 2 ? C.cyan : C.text, e.band === 3 ? 22 : 17);
       fx.panic = 0.4;
       if (e.size === 3) fx.shake = Math.max(fx.shake, 0.12);
-      if (live && e.chain === 12) Null.say('rally');
+      if (live && e.chain === 12) { audio.sfx('rally'); Null.say('rally'); }
       if (live && e.chain === 6) ballSay('showoff', 0.6);
       break;
     }
     case 'graze':
-      snd('graze');
+      snd('graze');       // Near Miss, once loaded
       burst(x, y, C.amber, 5, 90, 0.3);
       float(x, y - 12, 'CLOSE +' + e.pts, C.amber, 15);
       if (live) Null.say('graze', null, { chance: 0.1 });
@@ -345,7 +345,7 @@ function onEvent(s, e, live) {
     case 'heatCritical':
       float(cx, cy - 120, 'CRITICAL HEAT', C.pink, 34);
       fx.glitch = 0.4;
-      if (live) { audio.sfx('warn'); Null.say('heatCritical'); ballSay('critical', 0.4); }
+      if (live) { audio.sfx('critical'); Null.say('heatCritical'); ballSay('critical', 0.4); }
       break;
     case 'hudTheft':
       snd('theft');
@@ -360,11 +360,11 @@ function onEvent(s, e, live) {
     case 'surge': snd('surge'); fx.shake = 0.25; break;
     case 'lagWarn': case 'shiftWarn': snd('warn'); break;
     case 'lagSnap':
-      snd('snap'); fx.glitch = 0.35; fx.trail = [];
+      snd('lag'); fx.glitch = 0.35; fx.trail = [];
       if (live) ballSay('lag', 0.35);
       break;
     case 'shiftJump':
-      snd('snap'); fx.glitch = 0.3;
+      snd('shift'); fx.glitch = 0.3;
       if (live) ballSay('shift', 0.35);
       break;
     case 'debrisEaten':
@@ -389,6 +389,7 @@ function onEvent(s, e, live) {
       if (fx.deflect <= 0) { fx.deflect = 1.4; float(cx, cy - 76, 'SHUT', C.amber, 22); if (live) Null.say('eyeDeflect', null, { chance: 0.3 }); }
       break;
     case 'eyeDefeated':
+      snd('eyeDown');
       burst(cx, cy, C.pink, 70, 380, 1.2); burst(cx, cy, C.cyan, 50, 300, 1.2);
       fx.shake = 0.9; fx.flash = 0.5;
       if (live) Null.say('eyeDefeated', null, { force: true });
@@ -462,6 +463,7 @@ function startRun(opts = {}) {
     document.body.classList.add('tutoring');
   }
   show(null);
+  audio.sfx('start');
   handle(run, true);
   if (run.difficulty === 'easy') Null.say('diffEasy', null, { chance: 0.7 });
   else if (run.difficulty === 'hard') Null.say('diffHard', null, { chance: 0.7 });
@@ -622,7 +624,7 @@ function update(dt) {
       d.th += (30 / Math.max(40, d.r)) * dt;      // it swirls as it falls
       if (d.r < s.holeR) { d.r = TUNE.R_OUT + Math.random() * 30; d.th = Math.random() * TAU; }
     }
-    for (const k of ['shake', 'glitch', 'flash', 'panic', 'stolen', 'mine', 'eyeFlash', 'deflect']) fx[k] = Math.max(0, fx[k] - dt);
+    for (const k of ['shake', 'glitch', 'flash', 'panic', 'stolen', 'mine', 'eyeFlash', 'deflect', 'go']) fx[k] = Math.max(0, (fx[k] || 0) - dt);
     if (fx.banner) { fx.banner.t -= dt; if (fx.banner.t <= 0) fx.banner = null; }
     if (fx.ghost) { fx.ghost.t -= dt; if (fx.ghost.t <= 0) fx.ghost = null; }
     if (fx.bubble) { fx.bubble.t -= dt; if (fx.bubble.t <= 0) fx.bubble = null; }
@@ -1235,14 +1237,20 @@ function drawBanner(s, t) {
     ctx.fillStyle = 'rgba(238,247,255,0.8)'; ctx.fillText(bn.line, cx, y + 47);
     ctx.globalAlpha = 1;
   }
-  // 3 · 2 · 1 over the hole
+  // 3 · 2 · 1 · GO: Glitch Pong's own pixel art, with text until it has loaded.
+  // The digits are black with neon edges, so they sit in the open space under
+  // the hole (and under THE EYE), 110-140 px tall (the glyph is about 57% of
+  // the frame); GO is wide enough to read across the hole, and grows out of it.
   if (view === run && s.phase === 'intro' && s.phaseT <= 2.4 && crash.t <= 0) {
     const n = Math.ceil(s.phaseT / 0.8), k = (s.phaseT % 0.8) / 0.8;
-    ctx.font = `900 ${Math.round(74 + k * 40)}px Orbitron, "Arial Black", sans-serif`;
-    ctx.globalAlpha = 0.35 + k * 0.65;
-    chroma(String(n), cx, cy + 4, 4, '#fff');
-    ctx.globalAlpha = 1;
+    if (!drawCountdown(ctx, String(n), cx, cy + 162, 190 + k * 50, 0.4 + k * 0.6)) {
+      ctx.font = `900 ${Math.round(74 + k * 40)}px Orbitron, "Arial Black", sans-serif`;
+      ctx.globalAlpha = 0.35 + k * 0.65;
+      chroma(String(n), cx, cy + 4, 4, '#fff');
+      ctx.globalAlpha = 1;
+    }
   }
+  if (view === run && fx.go > 0 && crash.t <= 0) drawCountdown(ctx, 'GO', cx, cy, 230 + (0.7 - fx.go) * 130, Math.min(1, fx.go * 2.5));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

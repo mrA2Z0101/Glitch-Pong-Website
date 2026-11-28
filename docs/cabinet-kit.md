@@ -6,6 +6,7 @@
 - **Achievements**: counters and goals, as Glitch Pong's are, paying coins.
 - **A guided first run**: Breakpoint's tutorial model, one step at a time.
 - **Levels and upgrades**: XP to level 30, and credits for an upgrade tree, as Glitch Pong's levels and Breakpoint's shop.
+- **Glitch Pong's sound and countdown**: its recorded effects and its pixel 3 · 2 · 1 · GO art.
 - **Their screens and pop-ups**: the difficulty picker, the achievements screen, the upgrade screen, the unlock toast and the tutorial panel, built into the page in that page's own colours and buttons.
 
 The top half of the file is plain logic and runs under Node (`tests/cabinet-kit.test.mjs`). The bottom half (`mountKit`) only runs when a page calls it.
@@ -35,6 +36,16 @@ Every run earns **XP** and **credits**, from the game's `runReward(run)`, scaled
 - Ranks are kept flat in the save as `up_<id>`, so the save export carries them.
 - **Upgrades in runs: On/Off** on the upgrade screen plays the game exactly as made, without losing what was bought.
 - Each game's tests check that a run with every upgrade at its top rank is still the same game: the bot still beats it, and nothing an upgrade does breaks a fairness rule.
+
+## Recorded sound and the countdown
+
+`SAMPLES` names Glitch Pong's recorded effects in `sounds/sfx`: Button Hover, Game Start, Game Over, Glitch Pulse, Dash Activation, Dash Cooldown Ready, Near Miss, Critical Moment, Score Sound, Teleport, Juke, the combo build and the crowd. `createSampler(ctx, dest)` loads them and plays them through the game's own Web Audio graph, so the game's volume and mute apply. Until a file has loaded, `play()` returns false and the game plays its synthesized sound instead, so nothing is ever silent.
+
+Each game's `audio.js` has a `RECORDED` table: which of its sounds use which recording, and how loud. Sounds that happen many times a second (every packet, every shot, every move) stay synthesized, so a run doesn't turn into a wall of samples.
+
+`mountKit({ hover })` plays Glitch Pong's hover sound when a mouse moves onto a button. A touch screen doesn't get it, since there it would play with every tap.
+
+`drawCountdown(ctx, key, x, y, h, alpha)` draws Glitch Pong's own pixel 3, 2, 1 and GO (`assets/`), the same art its matches start with. Each game falls back to its text countdown until the pictures have loaded.
 
 ## The guided first run
 

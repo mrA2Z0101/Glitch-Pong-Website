@@ -17,7 +17,7 @@
 // Positions are in tiles. Time is in seconds. Speeds are tiles a second.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { difficultyOf, cleanDifficulty, levelFromXp } from '../../glitchcade-kit.js?v=kit-2';
+import { difficultyOf, cleanDifficulty, levelFromXp } from '../../glitchcade-kit.js?v=kit-3';
 
 export const W = 21, H = 21;
 // right, down, left, up

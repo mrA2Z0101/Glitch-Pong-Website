@@ -11,7 +11,7 @@ import {
   createRun, step, botInput, continueRun, heatMultiplier, pos, xy, idx, runRecap, recordRun,
   ACHIEVEMENTS, achievementStats, recordRestore, UPGRADES, UPGRADE_TREE, runReward, levelTitle
 } from './rules.js';
-import { createAchievements, createTutor, mountKit, achievementStore, difficultyOf, levelFromXp, ranksOf, buyUpgrade } from '../../glitchcade-kit.js?v=kit-2';
+import { createAchievements, createTutor, mountKit, achievementStore, difficultyOf, levelFromXp, ranksOf, buyUpgrade, drawCountdown } from '../../glitchcade-kit.js?v=kit-3';
 import { STATIC_LINES, BALL_LINES, EXIT_FLICKER, AWAY_TITLE, pick } from './voice.js';
 import { Wallet, Save, Cabinet, Look, otherCabinets } from './wallet.js';
 import { createAudio } from './audio.js';
@@ -37,7 +37,7 @@ if (Save.fresh && window.matchMedia && window.matchMedia('(prefers-reduced-motio
 const fxFull = () => save.fx;
 
 // ── difficulty, achievements and the guided first run (glitchcade-kit.js) ──
-const kit = mountKit({ screens: stage, stage, sfx: () => { audio.init(); audio.sfx('click'); } });
+const kit = mountKit({ screens: stage, stage, sfx: () => { audio.init(); audio.sfx('click'); }, hover: () => audio.sfx('hover') });
 const ach = createAchievements('signal', ACHIEVEMENTS, {
   store: achievementStore,
   // an unlock pays into the wallet, and counts as coins this cabinet paid
@@ -287,7 +287,7 @@ function onEvent(s, e, live) {
       if (fxFull() && save.talk && ((e.n === 3 && !save.noSignalSeen) || (e.n > 3 && !noSignalThisRun && Math.random() < 0.06))) startNoSignal();
       break;
     }
-    case 'go': if (live) audio.countdown('GO'); break;
+    case 'go': if (live) { audio.countdown('GO'); fx.go = 0.7; } break;
     case 'packet':
       snd('packet', e.chain);
       if (live) lesson.packets++;
@@ -316,7 +316,7 @@ function onEvent(s, e, live) {
       if (live) Static.say('closeCall', null, { chance: 0.08 });
       break;
     case 'dash': snd('dash'); if (live) lesson.dashes++; break;
-    case 'tunnel': if (live) lesson.tunnels++; break;
+    case 'tunnel': snd('tunnel'); if (live) lesson.tunnels++; break;
     case 'release':
       snd('release');
       if (live) Static.say('release', { name: nameOf(e.id) }, { chance: 0.12 });
@@ -351,7 +351,7 @@ function onEvent(s, e, live) {
     case 'heatCritical':
       float(cx, cy - 150, 'CRITICAL HEAT', C.pink, 34);
       fx.glitch = 0.4;
-      if (live) { audio.sfx('warn'); if (save.talk) fx.jam = 2.5; Static.say('heatCritical'); ballSay('critical', 0.4); }
+      if (live) { audio.sfx('critical'); if (save.talk) fx.jam = 2.5; Static.say('heatCritical'); ballSay('critical', 0.4); }
       break;
     case 'eyeArrive':
       snd('eye');
@@ -360,7 +360,7 @@ function onEvent(s, e, live) {
       if (live) { lesson.eye = true; audio.music('eye'); Static.say('eyeArrive', null, { force: true }); ballSay('eye', 0.6); }
       break;
     case 'eyeSurvived':
-      snd('clear');
+      snd('eyeGone');
       float(cx, cy - 150, 'IT HAS GONE  +' + e.pts, C.cyan, 28);
       if (live) { audio.music(s.maze.rule); Static.say('eyeSurvived', null, { force: true }); ballSay('eyeSurvived', 0.6); }
       break;
@@ -450,6 +450,7 @@ function startRun(opts = {}) {
     document.body.classList.add('tutoring');
   }
   show(null);
+  audio.sfx('start');
   handle(run, true);
   if (run.difficulty === 'hard') Static.say('diffHard', null, { chance: 0.7 });
   else if (run.difficulty === 'easy') Static.say('diffEasy', null, { chance: 0.7 });
@@ -564,6 +565,10 @@ function update(dt) {
       // the 3-2-1 before a maze
       const n = run.phase === 'intro' && run.phaseT <= 2.4 ? Math.ceil(run.phaseT / 0.8) : 0;
       if (n !== fx.count) { fx.count = n; if (n > 0) audio.countdown(String(n)); }
+      // the dash charged again
+      const charged = run.dashCool <= 0;
+      if (charged && fx.dashWas === false && run.phase === 'play') audio.sfx('ready');
+      fx.dashWas = charged;
       if (tutor) {
         // a turn taken at a junction, not straight on and not back the way it came
         const d = run.ball.dir;
@@ -625,7 +630,7 @@ function update(dt) {
       f.life -= dt; f.y -= 26 * dt;
       if (f.life <= 0) fx.floats.splice(i, 1);
     }
-    for (const k of ['shake', 'glitch', 'flash', 'panic', 'jam', 'ours']) fx[k] = Math.max(0, fx[k] - dt);
+    for (const k of ['shake', 'glitch', 'flash', 'panic', 'jam', 'ours', 'go']) fx[k] = Math.max(0, (fx[k] || 0) - dt);
     if (fx.banner) { fx.banner.t -= dt; if (fx.banner.t <= 0) fx.banner = null; }
     if (fx.bubble) { fx.bubble.t -= dt; if (fx.bubble.t <= 0) fx.bubble = null; }
   }
@@ -1266,15 +1271,20 @@ function drawBanner(s, t) {
     }
     ctx.globalAlpha = 1;
   }
-  // 3 · 2 · 1 over the pen
+  // 3 · 2 · 1 · GO over the pen: Glitch Pong's own pixel art, with text until it has loaded
   if (view === run && s.phase === 'intro' && s.phaseT <= 2.4 && noSignal.t <= 0) {
     const n = Math.ceil(s.phaseT / 0.8), k = (s.phaseT % 0.8) / 0.8;
-    ctx.font = `900 ${Math.round(70 + k * 36)}px Orbitron, "Arial Black", sans-serif`;
-    ctx.globalAlpha = 0.35 + k * 0.65;
-    chroma(String(n), cx, ty(13) + 4, 4, '#fff');
-    ctx.globalAlpha = 1;
+    if (!drawCountdown(ctx, String(n), cx, COUNT_Y(), 250 + k * 80, 0.7 + k * 0.3)) {
+      ctx.font = `900 ${Math.round(70 + k * 36)}px Orbitron, "Arial Black", sans-serif`;
+      ctx.globalAlpha = 0.35 + k * 0.65;
+      chroma(String(n), cx, ty(13) + 4, 4, '#fff');
+      ctx.globalAlpha = 1;
+    }
   }
+  if (view === run && fx.go > 0 && noSignal.t <= 0) drawCountdown(ctx, 'GO', cx, COUNT_Y(), 270 + (0.7 - fx.go) * 150, Math.min(1, fx.go * 2.5));
 }
+// where the countdown sits: under the first maze's banner, over the start
+const COUNT_Y = () => ty(13) - 4;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // MENUS AND SETTINGS

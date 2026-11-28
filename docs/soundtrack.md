@@ -121,6 +121,10 @@ of Glitch Pong's arenas, and plays that arena's music from `sounds/music`:
 The list is `MUSIC` in `signal/js/audio.js`. The countdown voice is Glitch
 Pong's. Sound effects are synthesized.
 
+## Recorded effects in cabinets 03 to 05
+
+Black-Hole Nexus, Signal Lost and DEFRAG play Glitch Pong's recorded effects from `sounds/sfx` for the moments they share: a button under the mouse, a run starting and ending, a glitch landing, the dash and its recharge, a close call, Critical Heat, a sector or maze cleared, and the crowd when the game is beaten. Everything else is synthesized. Which sound uses which file is the `RECORDED` table in each game's `js/audio.js`; the files are named in `SAMPLES` in `glitchcade-kit.js`.
+
 ## DEFRAG (cabinet 05)
 
 DEFRAG's ten sectors are the same ten arenas as Signal Lost's mazes, in the

@@ -831,6 +831,35 @@ test('the page loads the arcade\'s shared files at the arcade\'s versions', () =
   }
 });
 
+test('the recorded sounds are Glitch Pong\'s files, and the countdown is its pixel art', async () => {
+  const { RECORDED } = await import('../nexus/js/audio.js');
+  const { SAMPLES, SFX_DIR } = await import('../glitchcade-kit.js');
+  assert.equal(SFX_DIR, '../sounds/sfx/', 'the kit looks one folder up, as the cabinet pages do');
+  const audio = src('nexus/js/audio.js'), game = src('nexus/js/game.js');
+  for (const [name, [sample, vol]] of Object.entries(RECORDED)) {
+    assert.ok(SAMPLES[sample], `${name}: ${sample} is one of the kit's samples`);
+    assert.ok(existsSync(new URL('../sounds/sfx/' + SAMPLES[sample], import.meta.url)), `sounds/sfx/${SAMPLES[sample]} exists`);
+    assert.ok(vol > 0 && vol <= 1, name);
+    // a synthesized sound for each, until its recording has loaded
+    assert.match(audio, new RegExp(`\\b${name}: \\(`), `${name} has a synthesized fallback`);
+  }
+  // the moments the arcade shares
+  for (const sample of ['hover', 'start', 'over', 'glitch', 'near', 'critical', 'score', 'crowd', 'teleport']) {
+    assert.ok(Object.values(RECORDED).some((r) => r[0] === sample), `something plays ${sample}`);
+  }
+  // and the page asks for every one of them by name
+  for (const name of Object.keys(RECORDED)) {
+    if (name === 'hover') continue;
+    assert.ok(new RegExp(`(sfx|snd)\\('${name}'`).test(game), `game.js plays ${name}`);
+  }
+  // frequent sounds stay synthesized
+  for (const name of ['shot', 'break', 'eyeTick', 'type']) assert.ok(!RECORDED[name], `${name} stays synthesized`);
+  assert.match(game, /drawCountdown\(ctx, String\(n\)/, 'the 3 · 2 · 1 is the pixel art');
+  assert.match(game, /drawCountdown\(ctx, 'GO'/, 'and so is GO');
+  assert.match(game, /mountKit\(\{.*hover: \(\) => audio\.sfx\('hover'\)/, 'buttons make the hover sound');
+  for (const k of ['1', '2', '3', 'GO']) assert.ok(existsSync(new URL(`../assets/${k}.png`, import.meta.url)));
+});
+
 test('the arcade knows cabinet 03', () => {
   const arcade = src('glitchcade.js'), floor = src('glitchcade-floor.js'), site = src('glitchpong-site.js'), admin = src('glitchpong-admin.js');
   assert.match(arcade, /NEXUS_URL = 'nexus\/index\.html\?cabinet'/);

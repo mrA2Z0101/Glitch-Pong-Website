@@ -11,7 +11,7 @@ import {
   createRun, step, botInput, continueRun, heatMultiplier, pieceCells, ghostY, runRecap, recordRun, kindOfCode,
   ACHIEVEMENTS, achievementStats, recordRestore, bestKey, UPGRADES, UPGRADE_TREE, runReward, levelTitle
 } from './rules.js';
-import { createAchievements, createTutor, mountKit, achievementStore, difficultyOf, levelFromXp, ranksOf, buyUpgrade } from '../../glitchcade-kit.js?v=kit-2';
+import { createAchievements, createTutor, mountKit, achievementStore, difficultyOf, levelFromXp, ranksOf, buyUpgrade, drawCountdown } from '../../glitchcade-kit.js?v=kit-3';
 import { BAD_LINES, BALL_LINES, EXIT_FLICKER, AWAY_TITLE, pick } from './voice.js';
 import { Wallet, Save, Cabinet, Look, otherCabinets } from './wallet.js';
 import { createAudio } from './audio.js';
@@ -37,7 +37,7 @@ if (Save.fresh && window.matchMedia && window.matchMedia('(prefers-reduced-motio
 const fxFull = () => save.fx;
 
 // ── difficulty, achievements and the guided first run (glitchcade-kit.js) ──
-const kit = mountKit({ screens: stage, stage, sfx: () => { audio.init(); audio.sfx('click'); } });
+const kit = mountKit({ screens: stage, stage, sfx: () => { audio.init(); audio.sfx('click'); }, hover: () => audio.sfx('hover') });
 const ach = createAchievements('defrag', ACHIEVEMENTS, {
   store: achievementStore,
   // an unlock pays into the wallet, and counts as coins this cabinet paid
@@ -283,7 +283,7 @@ function onEvent(s, e, live) {
       else Bad.say('sector_' + e.rule, null, { force: true });
       break;
     }
-    case 'go': if (live) audio.countdown('GO'); break;
+    case 'go': if (live) { audio.countdown('GO'); fx.go = 0.7; } break;
     case 'move': snd('move'); if (live) lesson.moves++; break;
     case 'rotate': snd('rotate'); if (live) lesson.turns++; break;
     case 'hold': snd('hold'); if (live) lesson.holds++; break;
@@ -323,7 +323,7 @@ function onEvent(s, e, live) {
       } else snd('clear', e.n, e.combo);
       float(cx, wellMidY(s), '+' + e.pts.toLocaleString('en-US'), C.text, 22);
       if (e.combo > 0) float(cx, wellMidY(s) + 30, `COMBO ${e.combo}`, C.pink, 16);
-      if (e.close) { float(cx, y, 'CLOSE CALL', C.amber, 18); if (live) Bad.say('closeCall', null, { chance: 0.25 }); }
+      if (e.close) { float(cx, y, 'CLOSE CALL', C.amber, 18); snd('near'); if (live) Bad.say('closeCall', null, { chance: 0.25 }); }
       if (e.quarantine) {
         float(cx, wellMidY(s) + 58, `QUARANTINE ×${e.quarantine}`, C.pink, 17);
         if (live) { Bad.say('quarantine', null, { chance: 0.5 }); ballSay('quarantine', 0.4); }
@@ -346,7 +346,7 @@ function onEvent(s, e, live) {
       if (live) Bad.say('glitch_' + e.kind, null, { chance: 0.4 });
       break;
     case 'glitch':
-      snd(e.kind === 'corrupt' ? 'corrupt' : 'glitch');
+      snd(e.kind === 'corrupt' ? 'corrupt' : e.kind === 'teleport' ? 'teleport' : 'glitch');
       fx.glitch = Math.max(fx.glitch, 0.25);
       if (e.kind === 'packet') fx.jam = TUNE.PACKET_T;
       if (e.kind === 'teleport' && s.piece) { const c = pieceCells(s.piece); burst(cellX(c[0][0]) + CS / 2, cellY(s, c[0][1]) + CS / 2, C.amber, 14, 160); }
@@ -364,7 +364,7 @@ function onEvent(s, e, live) {
     case 'heatCritical':
       float(cx, wellMidY(s) - 150, 'CRITICAL HEAT', C.pink, 30);
       fx.glitch = 0.4;
-      if (live) { audio.sfx('warn'); Bad.say('heatCritical'); ballSay('critical', 0.4); }
+      if (live) { audio.sfx('critical'); Bad.say('heatCritical'); ballSay('critical', 0.4); }
       break;
     case 'eyeArrive':
       snd('eye');
@@ -448,6 +448,7 @@ function startRun(opts = {}) {
     document.body.classList.add('tutoring');
   }
   show(null);
+  audio.sfx('start');
   handle(run, true);
   if (run.difficulty !== 'medium') Bad.say(run.difficulty === 'hard' ? 'diffHard' : 'diffEasy', null, { chance: 0.7 });
 }
@@ -576,6 +577,10 @@ function update(dt) {
       // the 3-2-1 before a sector
       const n = run.phase === 'intro' && run.phaseT <= 2.4 ? Math.ceil(run.phaseT / 0.8) : 0;
       if (n !== fx.count) { fx.count = n; if (n > 0) audio.countdown(String(n)); }
+      // the glitch step charged again
+      const charged = run.stepCool <= 0;
+      if (charged && fx.stepWas === false && run.phase === 'play') audio.sfx('ready');
+      fx.stepWas = charged;
       if (tutor) {
         lesson.heat = run.heat;
         const st = run.phase === 'play' ? tutor.tick(dt, lesson) : null;
@@ -624,7 +629,7 @@ function update(dt) {
       if (f.life <= 0) fx.floats.splice(i, 1);
     }
     for (const list of [fx.rows, fx.drops, fx.shots]) for (let i = list.length - 1; i >= 0; i--) { list[i].t -= dt; if (list[i].t <= 0) list.splice(i, 1); }
-    for (const k of ['shake', 'glitch', 'flash', 'jam']) fx[k] = Math.max(0, fx[k] - dt);
+    for (const k of ['shake', 'glitch', 'flash', 'jam', 'go']) fx[k] = Math.max(0, (fx[k] || 0) - dt);
     if (fx.banner) { fx.banner.t -= dt; if (fx.banner.t <= 0) fx.banner = null; }
     if (fx.bubble) { fx.bubble.t -= dt; if (fx.bubble.t <= 0) fx.bubble = null; }
     moveHead(s, dt);
@@ -1169,14 +1174,17 @@ function drawBanner(s) {
     lines.slice(0, 2).forEach((l, i) => ctx.fillText(l, cx, y + 46 + i * 16));
     ctx.globalAlpha = 1;
   }
-  // 3 · 2 · 1 in the well
+  // 3 · 2 · 1 · GO in the well: Glitch Pong's own pixel art, with text until it has loaded
   if (view === run && s.phase === 'intro' && s.phaseT <= 2.4) {
     const n = Math.ceil(s.phaseT / 0.8), k = (s.phaseT % 0.8) / 0.8;
-    ctx.font = `900 ${Math.round(70 + k * 36)}px Orbitron, "Arial Black", sans-serif`;
-    ctx.globalAlpha = 0.35 + k * 0.65;
-    chroma(String(n), cx, wellMidY(s) + 60, 4, '#fff');
-    ctx.globalAlpha = 1;
+    if (!drawCountdown(ctx, String(n), cx, wellMidY(s) + 40, 230 + k * 70, 0.4 + k * 0.6)) {
+      ctx.font = `900 ${Math.round(70 + k * 36)}px Orbitron, "Arial Black", sans-serif`;
+      ctx.globalAlpha = 0.35 + k * 0.65;
+      chroma(String(n), cx, wellMidY(s) + 60, 4, '#fff');
+      ctx.globalAlpha = 1;
+    }
   }
+  if (view === run && fx.go > 0) drawCountdown(ctx, 'GO', cx, wellMidY(s) + 40, 260 + (0.7 - fx.go) * 160, Math.min(1, fx.go * 2.5));
 }
 
 function draw() {

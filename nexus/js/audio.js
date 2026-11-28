@@ -3,9 +3,13 @@
 //
 // Music is streamed, one recording at a time, from the files the other two
 // cabinets already ship: Glitch Pong's Black-Hole Nexus playlist and
-// Breakpoint's Event Horizon, with DO NOT BLINK for THE EYE. Sound effects
-// are synthesized. The countdown voice is Glitch Pong's.
+// Breakpoint's Event Horizon, with DO NOT BLINK for THE EYE. The big moments
+// use Glitch Pong's recorded effects (sounds/sfx, through the kit's sampler);
+// everything that happens many times a second is synthesized, and so is
+// anything until its recording has loaded. The countdown voice is Glitch Pong's.
 // ═══════════════════════════════════════════════════════════════════════════
+
+import { createSampler } from '../../glitchcade-kit.js?v=kit-3';
 
 const MUSIC = {
   nexus: [
@@ -16,6 +20,24 @@ const MUSIC = {
   ],
   eye: ['../breakpoint/sounds/music/do-not-blink-1.mp3', '../breakpoint/sounds/music/do-not-blink-2.mp3']
 };
+// Glitch Pong's recorded effects, by this game's sound names (SAMPLES keys in
+// glitchcade-kit.js): [sample, volume, layer, fade]. With `layer` the
+// synthesized sound plays too; `fade` is seconds to fade a long one out over.
+// Shots, breaks, wraps and the hits on THE EYE stay synthesized: they come
+// several times a second, and a breaking piece is pitched by size and rally.
+export const RECORDED = {
+  hover: ['hover', 0.22],              // the pointer onto a button
+  start: ['start', 0.55],              // a run begins
+  over: ['over', 0.7],                 // the last ball
+  lag: ['glitch', 0.45],               // LAG SPIKE: the ball snaps back
+  surge: ['glitch', 0.35, true],       // the hole breathes in (its rumble plays under it)
+  shift: ['teleport', 0.5],            // QUANTUM SHIFT: the debris jumps across the hole
+  graze: ['near', 0.45],               // a close call
+  critical: ['critical', 0.55],        // Critical Heat
+  clear: ['score', 0.6],               // a sector salvaged
+  rally: ['combo', 0.5, true],         // a rally of 12
+  eyeDown: ['crowd', 0.35, true, 3]    // THE EYE beaten
+};
 const CLIPS = { 3: '../sounds/sfx/3.mp3', 2: '../sounds/sfx/2.mp3', 1: '../sounds/sfx/1.mp3', GO: '../sounds/sfx/GO.mp3' };
 
 export function createAudio() {
@@ -23,6 +45,7 @@ export function createAudio() {
   let el = null, theme = null, wanted = null, take = {}, volume = 0.7, muted = false;
   const clips = {};
   const failed = new Set();
+  let sampler = null;
 
   function init() {
     if (ctx) { if (ctx.state === 'suspended') ctx.resume().catch(() => {}); return; }
@@ -42,6 +65,8 @@ export function createAudio() {
     try { ctx.createMediaElementSource(el).connect(filter); } catch (e) {}
     el.addEventListener('ended', () => { if (theme) { take[theme] = (take[theme] || 0) + 1; load(); } });
     el.addEventListener('error', () => { if (el.error && theme) { failed.add(el.src); take[theme] = (take[theme] || 0) + 1; if (failed.size < 12) load(); } });
+    sampler = createSampler(ctx, sfxGain);
+    sampler.preload([...new Set(Object.values(RECORDED).map((r) => r[0]))]);
     for (const [k, url] of Object.entries(CLIPS)) {
       fetch(url).then((r) => { if (!r.ok) throw new Error(url); return r.arrayBuffer(); })
         .then((buf) => ctx.decodeAudioData(buf)).then((b) => { clips[k] = b; }).catch(() => {});
@@ -118,7 +143,6 @@ export function createAudio() {
     loyal: () => { tone(200, 0.12, { vol: 0.2 }); tone(800, 0.25, { type: 'triangle', vol: 0.2, when: 0.08 }); },
     warn: () => { tone(180, 0.12, { vol: 0.14 }); tone(180, 0.12, { vol: 0.14, when: 0.2 }); },
     surge: () => tone(90, 1.2, { to: 45, type: 'sawtooth', vol: 0.22 }),
-    snap: () => { noise(0.12, { freq: 2400, vol: 0.2 }); tone(900, 0.1, { to: 200, vol: 0.14 }); },
     theft: () => { for (let i = 0; i < 4; i++) tone(1200 - i * 180, 0.07, { vol: 0.12, when: i * 0.06 }); },
     clear: () => { [392, 523, 659, 784].forEach((f, i) => tone(f, 0.16, { type: 'triangle', vol: 0.18, when: i * 0.09 })); },
     eyeHit: () => { noise(0.3, { freq: 1500, vol: 0.3 }); tone(140, 0.35, { to: 60, type: 'sawtooth', vol: 0.25 }); },
@@ -126,6 +150,14 @@ export function createAudio() {
     deflect: () => tone(1400, 0.12, { to: 2200, vol: 0.12 }),
     blink: () => tone(110, 0.2, { type: 'sine', vol: 0.2 }),
     over: () => { [392, 330, 262, 196].forEach((f, i) => tone(f, 0.3, { type: 'sawtooth', vol: 0.16, when: i * 0.22 })); },
+    // what plays until a recording has loaded (see RECORDED)
+    hover: () => tone(880, 0.025, { type: 'triangle', vol: 0.03 }),
+    start: () => { tone(330, 0.1, { type: 'triangle', vol: 0.14 }); tone(660, 0.18, { type: 'triangle', vol: 0.14, when: 0.08 }); },
+    lag: () => { noise(0.12, { freq: 2400, vol: 0.2 }); tone(900, 0.1, { to: 200, vol: 0.14 }); },
+    shift: () => { tone(1200, 0.12, { to: 300, type: 'sine', vol: 0.12 }); noise(0.1, { freq: 4000, vol: 0.08, type: 'highpass' }); },
+    critical: () => tone(220, 0.4, { to: 440, type: 'sawtooth', vol: 0.14 }),
+    rally: () => { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.1, { type: 'triangle', vol: 0.12, when: i * 0.06 })); },
+    eyeDown: () => { [262, 330, 392, 523, 659, 784, 1047].forEach((f, i) => tone(f, 0.22, { type: 'triangle', vol: 0.2, when: i * 0.12 })); },
     crash: () => { noise(0.5, { freq: 300, vol: 0.4, type: 'lowpass' }); tone(60, 0.8, { type: 'square', vol: 0.2 }); },
     // NULL's terminal: one tick per few letters
     type: () => tone(1700 + Math.random() * 300, 0.012, { vol: 0.02 })
@@ -134,7 +166,12 @@ export function createAudio() {
   return {
     init,
     get ready() { return !!ctx; },
-    sfx(name, ...args) { if (ctx && SFX[name]) SFX[name](...args); },
+    sfx(name, ...args) {
+      if (!ctx) return;
+      const rec = RECORDED[name];
+      const played = rec && sampler && sampler.play(rec[0], { vol: rec[1], fade: rec[3] || 0 });
+      if ((!played || (rec && rec[2])) && SFX[name]) SFX[name](...args);
+    },
     countdown(key) {
       if (!ctx) return;
       const b = clips[key];
