@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import * as R from '../defrag/js/rules.js';
 import { BAD_LINES, BALL_LINES, EXIT_FLICKER, pick, fill } from '../defrag/js/voice.js';
 import { MUSIC } from '../defrag/js/audio.js';
+import { createAchievements, DIFFICULTY_IDS } from '../glitchcade-kit.js';
 
 // DEFRAG (cabinet 05), a glitched take on the falling-block puzzle: the rules
 // in defrag/js/rules.js and the two voices in defrag/js/voice.js. Runs are
@@ -612,7 +613,8 @@ test('the save: junk is dropped, runs are folded in, bests only go up', () => {
   advance(s, 1500);
   s.score = 900;
   let fresh = R.recordRun(save, s);
-  assert.deepEqual(fresh, { best: true, sector: true });
+  assert.deepEqual(fresh, { best: true, sector: true, bestHere: true });
+  assert.equal(save.bestMedium, 900, 'the best on that difficulty too');
   assert.equal(save.best, 900);
   assert.equal(save.topOuts, TUNE.BACKUPS);
   s.score = 10;
@@ -621,10 +623,70 @@ test('the save: junk is dropped, runs are folded in, bests only go up', () => {
   assert.equal(save.best, 900);
 });
 
+// ── difficulty and achievements ──
+test('Easy, Medium and Hard: slower and kinder, the game as made, faster and meaner', () => {
+  assert.deepEqual(Object.keys(R.DIFFICULTY), DIFFICULTY_IDS);
+  const [e, m, h] = DIFFICULTY_IDS.map((difficulty) => R.createRun({ seed: 3, difficulty }));
+  assert.equal(R.createRun({ seed: 3 }).difficulty, 'medium', 'Medium if none is given');
+  assert.equal(R.createRun({ seed: 3, difficulty: 'impossible' }).difficulty, 'medium');
+  assert.deepEqual([e.backups, m.backups, h.backups], [5, TUNE.BACKUPS, 2]);
+  assert.ok(e.diff.gravity > 1 && h.diff.gravity < 1);
+  assert.ok(e.diff.lock > m.diff.lock && h.diff.lock < m.diff.lock);
+  assert.ok(e.diff.eye < m.diff.eye && h.diff.eye > m.diff.eye);
+  // the same clear scores ×0.75, ×1 and ×1.5
+  const pts = DIFFICULTY_IDS.map((difficulty) => { const s = playing({ difficulty }); readyOneRow(s); return press(s, 'hard').find((x) => x.type === 'cleared').pts; });
+  assert.deepEqual(pts, [75, 100, 150]);
+  // Hard is still fair: the bot restores the drive on it at a human pace
+  const hard = botRun(1, 1800, { difficulty: 'hard' });
+  assert.equal(hard.s.phase, 'won', `Hard can be beaten (reached ${hard.s.n})`);
+});
+
+test('the achievements: ids that survive the save, goals the game can reach, and they unlock mid-run', () => {
+  const ids = R.ACHIEVEMENTS.map((a) => a.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(R.ACHIEVEMENTS.length >= 15);
+  const stats = R.achievementStats(R.defaultSave(), null);
+  for (const a of R.ACHIEVEMENTS) {
+    assert.match(a.id, /^[a-z0-9_-]{1,40}$/);
+    assert.ok(a.stat in stats, `${a.id}: ${a.stat} is something the game counts`);
+    assert.ok(a.goal >= 1 && a.name === a.name.toUpperCase() && a.desc.length <= 80, a.id);
+  }
+  // a run in progress counts toward them as it goes
+  const save = R.defaultSave();
+  save.lines = 999;
+  const s = playing({ sector: 5 });
+  readyOneRow(s);
+  press(s, 'hard');
+  const live = R.achievementStats(save, s);
+  assert.equal(live.lines, 1000);
+  assert.equal(live.bestSector, 5);
+  const store = { v: null, read() { return this.v; }, write(x) { this.v = x; } };
+  const got = createAchievements('defrag', R.ACHIEVEMENTS, { store }).check(live).map((a) => a.id);
+  for (const id of ['first_row', 'sector_5', 'rows_1000']) assert.ok(got.includes(id), id);
+  // the tenth sector cleared on Hard without a top-out
+  const done = R.defaultSave(), w = R.createRun({ seed: 1, difficulty: 'hard' });
+  R.recordRestore(done, w);
+  assert.deepEqual([done.restored, done.hardRestored, done.cleanRestored], [1, 1, 1]);
+  // a whole bot run unlocks a good handful
+  const run = botRun(2, 1800);
+  const after = R.defaultSave();
+  R.recordRun(after, run.s);
+  if (run.s.phase === 'won') R.recordRestore(after, run.s);
+  const many = createAchievements('defrag', R.ACHIEVEMENTS, { store: { v: null, read() { return this.v; }, write(x) { this.v = x; } } }).check(R.achievementStats(after, null));
+  assert.ok(many.length >= 8, `a full run unlocks ${many.length}: ${many.map((a) => a.id)}`);
+});
+
+test('the guided first run has a step for each control and for Heat and the glitches', () => {
+  const game = src('defrag/js/game.js');
+  for (const id of ['move', 'turn', 'drop', 'clear', 'hold', 'step', 'heat', 'glitch']) assert.match(game, new RegExp(`id: '${id}'`), `a step for ${id}`);
+  assert.match(game, /createTutor\(/);
+  assert.match(game, /tutorialDone/);
+});
+
 // ── the two voices ──
 const FULL = {
   runs: 7, next: 8, topOuts: 21, quads: 9, best: 5000, restored: 2, coins: 44, hour: 2, input: 'touch', cabinet: true,
-  pongEyes: 4, nexusEaten: 6, staticCaught: 3, sector: 4, backups: 2, away: 12, name: 'PING'
+  pongEyes: 4, nexusEaten: 6, staticCaught: 3, sector: 4, backups: 2, away: 12, name: 'PING', ach: 'FULL DEFRAG'
 };
 
 test('BAD SECTOR talks in capitals, the ball in lower case, and no line is left with a hole in it', () => {
@@ -686,6 +748,7 @@ test('the page loads the arcade\'s shared files at the arcade\'s versions, and i
   for (const k of ['left', 'right', 'soft', 'cw', 'hold', 'hard', 'step']) assert.ok(html.includes(`data-k="${k}"`), `a touch button for ${k}`);
   assert.ok(html.includes('id="setTouch"'), 'a setting for buttons or gestures');
   assert.ok(html.includes('id="scrWon"'), 'a screen for beating the game');
+  assert.ok(html.includes('id="btnAchv"') && html.includes('id="setTutorial"'), 'achievements, and the tutorial again');
   // every sector has music, and every file is one the other cabinets already ship
   for (const x of R.SECTORS) assert.ok(MUSIC[x.rule] && MUSIC[x.rule].length, `music for ${x.name}`);
   assert.ok(MUSIC.menu && MUSIC.eye);

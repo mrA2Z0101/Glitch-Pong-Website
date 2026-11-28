@@ -21,6 +21,8 @@
 // pieces appear there. Time is in seconds.
 // ═══════════════════════════════════════════════════════════════════════════
 
+import { difficultyOf, cleanDifficulty } from '../../glitchcade-kit.js?v=kit-1';
+
 export const COLS = 10;
 export const HIDDEN = 2;              // rows above the visible well, where pieces appear
 
@@ -64,6 +66,20 @@ export const TUNE = {
   TRAIN_EVERY: 15, TRAIN_FIRST: 10, TRAIN_WARN: 1.6,
   ECHO_EVERY: 5,
   INTRO: 3.2, CLEAR: 2.4
+};
+
+// What each difficulty changes (the names and score multipliers are the
+// arcade's, in glitchcade-kit.js). Medium is TUNE as it stands.
+//   gravity  × the seconds a row takes to fall (more is slower)
+//   lock     seconds a landed piece waits
+//   backups  to start with
+//   glitch   × the seconds between glitches
+//   eye      shots THE EYE fires on a visit
+//   heat     × the Heat a piece drains without a clear (more drains faster)
+export const DIFFICULTY = {
+  easy: { gravity: 1.4, lock: 0.7, backups: 5, glitch: 1.45, eye: 4, heat: 1.5 },
+  medium: { gravity: 1, lock: TUNE.LOCK, backups: TUNE.BACKUPS, glitch: 1, eye: TUNE.EYE_SHOTS, heat: 1 },
+  hard: { gravity: 0.72, lock: 0.4, backups: 2, glitch: 0.7, eye: 8, heat: 0.7 }
 };
 
 // What the drive pays into the Glitchcade's wallet: the same as the other cabinets.
@@ -177,8 +193,11 @@ export const ghostY = (s) => (s.piece ? s.piece.y + dropDistance(s, s.piece) : 0
 const emptyRow = () => new Array(COLS).fill(0);
 export function createRun(opts = {}) {
   const seed = opts.seed === undefined ? (Math.random() * 2 ** 31) | 0 : opts.seed;
+  const difficulty = cleanDifficulty(opts.difficulty);
+  const diff = DIFFICULTY[difficulty];
   const s = {
     seed, rng: mulberry32(seed),
+    difficulty, diff, scoreMult: difficultyOf(difficulty).score,
     n: 0, tier: 0, rule: 'standard', name: '', rows: 20, H: 20 + HIDDEN,
     board: [], pw: [],
     piece: null, hold: null, holdUsed: false,
@@ -187,7 +206,7 @@ export function createRun(opts = {}) {
     t: 0, sectorT: 0,
     score: 0, lines: 0, combo: -1, b2b: false,
     heat: 0, critical: false,
-    backups: TUNE.BACKUPS,
+    backups: diff.backups,
     stepCool: 0, shield: false, strike: false,
     glitchT: TUNE.GLITCH_EVERY, glitch: null, packetT: 0,
     spreadT: TUNE.SPREAD_EVERY, spread: null,
@@ -200,6 +219,7 @@ export function createRun(opts = {}) {
     stats: {
       lines: 0, clears: 0, quads: 0, quarantined: 0, closeCalls: 0, eyes: 0, staring: 0,
       topOuts: 0, shields: 0, sectors: 0, coins: 0, pieces: 0, maxCombo: 0, glitches: 0,
+      steps: 0, powers: 0, criticals: 0,
       time: 0, cause: '', restored: false
     }
   };
@@ -219,7 +239,7 @@ function beginSector(s, n) {
   s.lines = 0; s.combo = -1; s.b2b = false;
   s.phase = 'intro'; s.phaseT = TUNE.INTRO; s.sectorT = 0;
   s.glitch = null; s.packetT = 0; s.spread = null; s.spreadT = TUNE.SPREAD_EVERY;
-  s.glitchT = TUNE.GLITCH_EVERY;
+  s.glitchT = TUNE.GLITCH_EVERY * s.diff.glitch;
   s.eye = null; s.eyePaid = false; s.lairT = TUNE.LAIR_FIRST;
   s.junk = null; s.junkT = TUNE.JUNK_FIRST;
   s.cascade = null; s.cascadeT = TUNE.CASCADE_FIRST;
@@ -331,6 +351,7 @@ function glitchStep(s, dir) {
       p.x += dir * d; p.lastMove = dir;
       touched(p);
       s.stepCool = TUNE.STEP_COOL;
+      s.stats.steps++;
       emit(s, 'step', { dir, d, through });
       return true;
     }
@@ -362,11 +383,12 @@ function holdPiece(s) {
 // ═══════════════════════════════════════════════════════════════════════════
 // LOCKING, CLEARING, SCORING
 // ═══════════════════════════════════════════════════════════════════════════
-function addScore(s, n) { s.score += n; return n; }
+// every score goes through here, and is scaled by the difficulty
+function addScore(s, n) { const v = Math.round(n * (s.scoreMult || 1)); s.score += v; return v; }
 function addHeat(s, n) {
   const before = s.heat;
   s.heat = clamp(s.heat + n, 0, 100);
-  if (before < TUNE.CRITICAL && s.heat >= TUNE.CRITICAL) { s.critical = true; emit(s, 'heatCritical', {}); }
+  if (before < TUNE.CRITICAL && s.heat >= TUNE.CRITICAL) { s.critical = true; s.stats.criticals++; emit(s, 'heatCritical', {}); }
   if (s.heat < TUNE.CRITICAL) s.critical = false;
 }
 
@@ -392,7 +414,7 @@ function lock(s) {
   emit(s, 'lock', { k: p.k, cells });
   // locked entirely above the well, or partly off the top of it: the drive is full
   if (cells.every(([, y]) => y < HIDDEN) || cells.some(([, y]) => y < 0)) { topOut(s, 'lockout'); return; }
-  if (!clearRows(s, false)) addHeat(s, -TUNE.HEAT_PIECE);
+  if (!clearRows(s, false)) addHeat(s, -TUNE.HEAT_PIECE * s.diff.heat);
   if (s.phase === 'play' && !s.piece) spawn(s);
 }
 
@@ -448,7 +470,7 @@ function clearRows(s, cascade) {
   if (cascade) pts += TUNE.CASCADE * n;
   if (close) pts += TUNE.CLOSE_CALL * ((s.n - 1) % SECTORS.length + 1);
   pts += Math.round(quarantine * TUNE.QUARANTINE * mult);
-  addScore(s, pts);
+  pts = addScore(s, pts);
   s.lines += n;
   s.stats.lines += n; s.stats.clears++;
   if (quad) s.stats.quads++;
@@ -466,6 +488,7 @@ function power(s, kind) {
   if (kind === 'shield') s.shield = true;
   else if (kind === 'strike') s.strike = true;
   else if (kind === 'split') s.queue.unshift({ k: 'D' }, { k: 'D' });
+  s.stats.powers++;
   emit(s, 'power', { kind });
 }
 
@@ -492,7 +515,7 @@ function sectorClear(s) {
   const coins = lair ? COINS.lair : COINS.sector;
   const bonus = addScore(s, 500 + 100 * n);
   // a backup back every third sector, up to the most you can carry
-  const extra = n % 3 === 0 && s.backups < TUNE.MAX_BACKUPS;
+  const extra = n % 3 === 0 && s.backups < Math.max(TUNE.MAX_BACKUPS, s.diff.backups);
   if (extra) s.backups++;
   s.stats.sectors++;
   s.stats.coins += coins;
@@ -508,7 +531,7 @@ function sectorClear(s) {
 // rows where pieces appear.
 // ═══════════════════════════════════════════════════════════════════════════
 function glitchEvery(s) {
-  return s.heat >= TUNE.CRITICAL ? TUNE.GLITCH_EVERY_CRITICAL : s.heat >= 50 ? TUNE.GLITCH_EVERY_HOT : TUNE.GLITCH_EVERY;
+  return (s.heat >= TUNE.CRITICAL ? TUNE.GLITCH_EVERY_CRITICAL : s.heat >= 50 ? TUNE.GLITCH_EVERY_HOT : TUNE.GLITCH_EVERY) * s.diff.glitch;
 }
 const pick = (s, list) => list[Math.floor(s.rng() * list.length) % list.length];
 function blocksIn(s, y) { return s.board[y].filter((c) => c !== 0).length; }
@@ -678,7 +701,7 @@ function doTrain(s) {
 // that column's stack. It never lands in the rows where pieces appear.
 // ═══════════════════════════════════════════════════════════════════════════
 function startEye(s, lair) {
-  s.eye = { shots: 0, total: lair ? TUNE.LAIR_SHOTS : TUNE.EYE_SHOTS, gap: TUNE.EYE_FIRST, aim: null, blocked: 0, lair };
+  s.eye = { shots: 0, total: lair ? TUNE.LAIR_SHOTS : s.diff.eye, gap: TUNE.EYE_FIRST, aim: null, blocked: 0, lair };
   s.glitch = null;
   emit(s, 'eyeArrive', { lair });
 }
@@ -778,7 +801,7 @@ export function step(s, input, dt) {
     }
     const soft = !!(input && input.soft);
     p.fallT += dt * (soft ? TUNE.SOFT : 1);
-    const g = gravity(s.n);
+    const g = gravity(s.n) * s.diff.gravity;
     while (p.fallT >= g && s.piece === p) {
       p.fallT -= g;
       if (fits(s, p, p.rot, p.x, p.y + 1)) {
@@ -790,7 +813,7 @@ export function step(s, input, dt) {
     p.grounded = !fits(s, p, p.rot, p.x, p.y + 1);
     if (p.grounded) {
       p.lockT += dt;
-      if (p.lockT >= TUNE.LOCK) lock(s);
+      if (p.lockT >= s.diff.lock) lock(s);
     } else p.lockT = 0;
   } else spawn(s);
   if (s.phase !== 'play') return;
@@ -1005,25 +1028,94 @@ export function defaultSave() {
     restored: 0,          // times the tenth sector has been cleared
     coins: 0,             // coins this cabinet has paid (the arcade's daily board subtracts them)
     seconds: 0,
+    // best score on each difficulty, and the lifetime counts the achievements read
+    bestEasy: 0, bestMedium: 0, bestHard: 0,
+    quarantined: 0, closeCalls: 0, maxCombo: 0, steps: 0, powers: 0, criticals: 0, glitches: 0,
+    hardRestored: 0,      // the drive restored on Hard
+    cleanRestored: 0,     // ...without losing a backup
     vol: 70, fx: true, moods: true, talk: true, ghost: true,
-    touch: 'buttons'      // touch screens: on-screen buttons, or gestures on the well only
+    touch: 'buttons',     // touch screens: on-screen buttons, or gestures on the well only
+    difficulty: 'medium', // the last one picked
+    tutorialDone: false   // the guided first run has been finished or skipped
   };
 }
+const COUNTS = ['best', 'bestSector', 'runs', 'lines', 'quads', 'topOuts', 'sectors', 'eyes', 'staring', 'restored', 'coins', 'seconds',
+  'bestEasy', 'bestMedium', 'bestHard', 'quarantined', 'closeCalls', 'maxCombo', 'steps', 'powers', 'criticals', 'glitches', 'hardRestored', 'cleanRestored'];
+export const bestKey = (difficulty) => 'best' + cleanDifficulty(difficulty)[0].toUpperCase() + cleanDifficulty(difficulty).slice(1);
 const int = (v, lo = 0, hi = 1e9) => { const n = Number(v); return Number.isFinite(n) ? clamp(Math.floor(n), lo, hi) : lo; };
 export function sanitizeSave(v) {
   const out = defaultSave();
   if (!v || typeof v !== 'object') return out;
-  for (const k of ['best', 'bestSector', 'runs', 'lines', 'quads', 'topOuts', 'sectors', 'eyes', 'staring', 'restored', 'coins', 'seconds']) out[k] = int(v[k]);
+  for (const k of COUNTS) out[k] = int(v[k]);
   out.vol = v.vol === undefined ? 70 : int(v.vol, 0, 100);
   for (const k of ['fx', 'moods', 'talk', 'ghost']) out[k] = v[k] === undefined ? true : !!v[k];
   out.touch = TOUCH_MODES.includes(v.touch) ? v.touch : 'buttons';
+  out.difficulty = cleanDifficulty(v.difficulty);
+  out.tutorialDone = !!v.tutorialDone;
   return out;
 }
+// ═══════════════════════════════════════════════════════════════════════════
+// ACHIEVEMENTS — counters and goals, as Glitch Pong's are (the engine is in
+// glitchcade-kit.js). `stat` names a number achievementStats() hands out:
+// what the save holds from finished runs, plus the run going on now, so they
+// unlock the moment they're earned. Ids are saved: never rename one.
+// ═══════════════════════════════════════════════════════════════════════════
+export const ACHIEVEMENTS = [
+  { id: 'first_row', name: 'FIRST WRITE', desc: 'Clear your first row.', stat: 'lines', goal: 1, coins: 2 },
+  { id: 'quad', name: 'FULL DEFRAG', desc: 'Clear four rows at once.', stat: 'quads', goal: 1 },
+  { id: 'combo_4', name: 'CONTIGUOUS', desc: 'Clear rows with five pieces in a row (a 4 combo).', stat: 'maxCombo', goal: 4 },
+  { id: 'sector_5', name: 'HALFWAY READ', desc: 'Reach sector 5.', stat: 'bestSector', goal: 5 },
+  { id: 'eye', name: 'EYE CONTACT', desc: 'Survive THE EYE.', stat: 'eyes', goal: 1 },
+  { id: 'critical', name: 'MELTDOWN', desc: 'Push Heat to Critical (80%+).', stat: 'criticals', goal: 1 },
+  { id: 'step_50', name: 'THROUGH THE WALL', desc: 'Use the glitch step 50 times.', stat: 'steps', goal: 50 },
+  { id: 'powers_10', name: 'POWER CYCLE', desc: 'Collect 10 power cells.', stat: 'powers', goal: 10 },
+  { id: 'quarantine_20', name: 'QUARANTINE', desc: 'Clear 20 corrupted blocks out of the well.', stat: 'quarantined', goal: 20 },
+  { id: 'close_10', name: 'HEAD CRASH', desc: 'Clear rows with the stack at the top 10 times.', stat: 'closeCalls', goal: 10 },
+  { id: 'sector_10', name: 'THE LAIR', desc: 'Reach THE EYE\'S LAIR, sector 10.', stat: 'bestSector', goal: 10 },
+  { id: 'restored', name: 'DRIVE RESTORED', desc: 'Clear the tenth sector and beat the game.', stat: 'restored', goal: 1, coins: 10 },
+  { id: 'staring', name: 'STARING CONTEST', desc: 'Block every one of THE EYE\'s shots on one visit.', stat: 'staring', goal: 1, coins: 6 },
+  { id: 'quad_25', name: 'OPTIMISED', desc: 'Make 25 full defrags.', stat: 'quads', goal: 25, coins: 8 },
+  { id: 'rows_1000', name: 'DISK CHECK', desc: 'Clear 1,000 rows.', stat: 'lines', goal: 1000, coins: 10 },
+  { id: 'hard_restored', name: 'BAD SECTOR, GOOD RUN', desc: 'Restore the drive on Hard.', stat: 'hardRestored', goal: 1, coins: 15 },
+  // secrets
+  { id: 'clean_restored', name: 'ZERO REDUNDANCY', desc: 'Restore the drive without losing a backup.', stat: 'cleanRestored', goal: 1, coins: 15, secret: true },
+  { id: 'second_pass', name: 'SECOND PASS', desc: 'Keep going past the tenth sector and reach the eleventh.', stat: 'bestSector', goal: 11, coins: 6, secret: true }
+];
+// `save` is the record of finished runs; `s` the run going on now, or null.
+export function achievementStats(save, s) {
+  const r = s ? s.stats : null;
+  const add = (k, live) => (save[k] || 0) + (r ? live : 0);
+  return {
+    lines: add('lines', r && r.lines), quads: add('quads', r && r.quads), eyes: add('eyes', r && r.eyes), staring: add('staring', r && r.staring),
+    quarantined: add('quarantined', r && r.quarantined), closeCalls: add('closeCalls', r && r.closeCalls),
+    steps: add('steps', r && r.steps), powers: add('powers', r && r.powers), criticals: add('criticals', r && r.criticals),
+    maxCombo: Math.max(save.maxCombo || 0, r ? r.maxCombo : 0),
+    bestSector: Math.max(save.bestSector || 0, s ? s.n : 0),
+    // these three are counted by the page the moment the tenth sector clears
+    restored: save.restored || 0, hardRestored: save.hardRestored || 0, cleanRestored: save.cleanRestored || 0
+  };
+}
+// Folds the tenth sector being cleared into the record (the run may go on).
+export function recordRestore(save, s) {
+  save.restored++;
+  if (s.difficulty === 'hard') save.hardRestored++;
+  if (s.stats.topOuts === 0) save.cleanRestored++;
+}
+
 // Fold a finished run into the record. Returns what was new.
 export function recordRun(save, s) {
   const r = runRecap(s);
-  const fresh = { best: r.score > save.best, sector: r.sector > save.bestSector };
+  const bk = bestKey(s.difficulty);
+  const fresh = { best: r.score > save.best, sector: r.sector > save.bestSector, bestHere: r.score > save[bk] };
   save.best = Math.max(save.best, r.score);
+  save[bk] = Math.max(save[bk], r.score);
+  save.quarantined += s.stats.quarantined;
+  save.closeCalls += s.stats.closeCalls;
+  save.maxCombo = Math.max(save.maxCombo, s.stats.maxCombo);
+  save.steps += s.stats.steps;
+  save.powers += s.stats.powers;
+  save.criticals += s.stats.criticals;
+  save.glitches += s.stats.glitches;
   save.bestSector = Math.max(save.bestSector, r.sector);
   save.lines += r.lines;
   save.quads += r.quads;

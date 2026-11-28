@@ -715,6 +715,21 @@ const GlitchSave = (function() {
     glitchcade_nexus_v1: (v) => cabinetRecord(v),
     glitchcade_signal_v1: (v) => cabinetRecord(v),
     glitchcade_defrag_v1: (v) => cabinetRecord(v),
+    // the achievements of cabinets 03 to 05 (glitchcade-kit.js): { game: { id: unlockTime } }
+    glitchcade_cabinet_achievements_v1: (v) => {
+      if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+      const out = {};
+      ["nexus", "signal", "defrag"].forEach((g) => {
+        out[g] = {};
+        const rec = v[g];
+        if (!rec || typeof rec !== "object" || Array.isArray(rec)) return;
+        Object.keys(rec).slice(0, 200).forEach((id) => {
+          const t = num(rec[id]);
+          if (ID_RE.test(id) && t !== null) out[g][id] = Math.floor(t);
+        });
+      });
+      return out;
+    },
     // Breakpoint-only prizes bought at the counter; glitchcade-breakpoint-prizes.js owns the shape.
     glitchcade_breakpoint_prizes_v1: (v) => {
       if (!v || typeof v !== "object" || typeof GlitchBreakpointPrizes === "undefined") return null;
