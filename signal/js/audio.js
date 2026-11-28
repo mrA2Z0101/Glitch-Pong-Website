@@ -3,9 +3,13 @@
 //
 // Music is streamed, one recording at a time, from the files Glitch Pong
 // already ships: each maze is one of its arenas and plays that arena's track.
-// DO NOT BLINK plays while THE EYE is looking. Sound effects are
+// DO NOT BLINK plays while THE EYE is looking. The moments every cabinet
+// shares use Glitch Pong's recorded effects (sounds/sfx, through the kit's
+// sampler); the rest, and anything heard many times a second, is
 // synthesized. The countdown voice is Glitch Pong's.
 // ═══════════════════════════════════════════════════════════════════════════
+
+import { createSampler } from '../../glitchcade-kit.js?v=kit-3';
 
 const M = '../sounds/music/';
 // by the maze's rule (see MAZES in js/rules.js)
@@ -30,6 +34,18 @@ export function createAudio() {
   let el = null, theme = null, wanted = null, take = {}, volume = 0.7, muted = false;
   const clips = {};
   const failed = new Set();
+  let sampler = null;
+  // Glitch Pong's recorded effects, by this game's sound names: [sample, volume, layer].
+  // With layer the synthesized sound plays too (the catch keeps its rising
+  // notes, which count the catches; the restored fanfare stays under the crowd).
+  // Packets, the terminal's ticks and the rest stay synthesized.
+  const RECORDED = {
+    hover: ['hover', 0.22], start: ['start', 0.55], over: ['over', 0.7],
+    dash: ['dash', 0.5], ready: ['ready', 0.4],
+    wall: ['glitch', 0.45], tunnel: ['teleport', 0.3],
+    close: ['near', 0.5], critical: ['critical', 0.55], clear: ['score', 0.6],
+    catch: ['hit', 0.4, true], restored: ['crowd', 0.35, true]
+  };
 
   function init() {
     if (ctx) { if (ctx.state === 'suspended') ctx.resume().catch(() => {}); return; }
@@ -49,6 +65,8 @@ export function createAudio() {
     try { ctx.createMediaElementSource(el).connect(filter); } catch (e) {}
     el.addEventListener('ended', () => { if (theme) { take[theme] = (take[theme] || 0) + 1; load(); } });
     el.addEventListener('error', () => { if (el.error && theme) { failed.add(el.src); take[theme] = (take[theme] || 0) + 1; if (failed.size < 12) load(); } });
+    sampler = createSampler(ctx, sfxGain);
+    sampler.preload(Object.values(RECORDED).map((r) => r[0]));
     for (const [k, url] of Object.entries(CLIPS)) {
       fetch(url).then((r) => { if (!r.ok) throw new Error(url); return r.arrayBuffer(); })
         .then((buf) => ctx.decodeAudioData(buf)).then((b) => { clips[k] = b; }).catch(() => {});
@@ -126,10 +144,17 @@ export function createAudio() {
     wall: () => { noise(0.15, { freq: 500, vol: 0.25, type: 'lowpass' }); tone(120, 0.15, { type: 'square', vol: 0.12 }); },
     release: () => tone(140, 0.25, { to: 280, type: 'sawtooth', vol: 0.08 }),
     eye: () => { tone(110, 0.9, { type: 'sine', vol: 0.3 }); tone(116, 0.9, { type: 'sine', vol: 0.25 }); },
+    // THE EYE gone: the maze-clear notes (the recording is for a maze cleared)
+    eyeGone: () => { [392, 523, 659, 784].forEach((f, i) => tone(f, 0.16, { type: 'triangle', vol: 0.18, when: i * 0.09 })); },
     clear: () => { [392, 523, 659, 784].forEach((f, i) => tone(f, 0.16, { type: 'triangle', vol: 0.18, when: i * 0.09 })); },
     restored: () => { [262, 330, 392, 523, 659, 784, 1047].forEach((f, i) => tone(f, 0.22, { type: 'triangle', vol: 0.2, when: i * 0.12 })); },
     extra: () => { tone(660, 0.1, { type: 'triangle', vol: 0.18 }); tone(990, 0.2, { type: 'triangle', vol: 0.18, when: 0.1 }); },
     over: () => { [392, 330, 262, 196].forEach((f, i) => tone(f, 0.3, { type: 'sawtooth', vol: 0.16, when: i * 0.22 })); },
+    hover: () => tone(880, 0.025, { type: 'triangle', vol: 0.03 }),
+    start: () => { tone(330, 0.1, { type: 'triangle', vol: 0.14 }); tone(660, 0.18, { type: 'triangle', vol: 0.14, when: 0.08 }); },
+    tunnel: () => { tone(1200, 0.12, { to: 300, type: 'sine', vol: 0.08 }); noise(0.1, { freq: 4000, vol: 0.05, type: 'highpass' }); },
+    ready: () => tone(1046, 0.08, { type: 'triangle', vol: 0.08 }),
+    critical: () => tone(220, 0.4, { to: 440, type: 'sawtooth', vol: 0.14 }),
     nosignal: () => noise(1.2, { freq: 4000, vol: 0.25, type: 'highpass' }),
     // the static's terminal: one tick per few letters
     type: () => tone(1500 + Math.random() * 500, 0.012, { vol: 0.02 })
@@ -138,7 +163,12 @@ export function createAudio() {
   return {
     init,
     get ready() { return !!ctx; },
-    sfx(name, ...args) { if (ctx && SFX[name]) SFX[name](...args); },
+    sfx(name, ...args) {
+      if (!ctx) return;
+      const rec = RECORDED[name];
+      const played = rec && sampler && sampler.play(rec[0], { vol: rec[1], fade: name === 'restored' ? 3 : 0 });
+      if ((!played || (rec && rec[2])) && SFX[name]) SFX[name](...args);
+    },
     countdown(key) {
       if (!ctx) return;
       const b = clips[key];

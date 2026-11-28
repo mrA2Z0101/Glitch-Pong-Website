@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as R from '../signal/js/rules.js';
 import { STATIC_LINES, BALL_LINES, EXIT_FLICKER, pick, fill } from '../signal/js/voice.js';
-import { createAchievements, DIFFICULTY_IDS, levelFromXp, TIER_LEVELS } from '../glitchcade-kit.js';
+import { createAchievements, DIFFICULTY_IDS, levelFromXp, TIER_LEVELS, SAMPLES } from '../glitchcade-kit.js';
 
 // Signal Lost (cabinet 04), a glitched take on the maze chase: the rules in
 // signal/js/rules.js and the two voices in signal/js/voice.js. The run is
@@ -849,6 +849,31 @@ test('the page loads the arcade\'s shared files at the arcade\'s versions, and i
   const files = [...audio.matchAll(/M \+ '([^']+\.mp3)'/g)].map((m) => 'sounds/music/' + m[1]).concat([...audio.matchAll(/'\.\.\/([^']+\.mp3)'/g)].map((m) => m[1]));
   assert.ok(files.length >= 14);
   for (const f of files) assert.ok(existsSync(new URL('../' + f, import.meta.url)), `${f} exists`);
+});
+
+test('the recorded sounds are Glitch Pong\'s, they exist, and the countdown is its pixel art', () => {
+  const audio = src('signal/js/audio.js'), game = src('signal/js/game.js');
+  const table = audio.match(/const RECORDED = \{([\s\S]*?)\};/)[1];
+  const used = [...table.matchAll(/(\w+): \['(\w+)', ([\d.]+)/g)];
+  assert.ok(used.length >= 10, `${used.length} sounds are recorded`);
+  for (const [, name, sample, vol] of used) {
+    assert.ok(SAMPLES[sample], `${name}: the kit has a recording called ${sample}`);
+    assert.ok(existsSync(new URL('../sounds/sfx/' + SAMPLES[sample], import.meta.url)), `sounds/sfx/${SAMPLES[sample]} exists`);
+    assert.ok(Number(vol) > 0 && Number(vol) <= 1, `${name}: a sensible volume`);
+    // every recorded sound still has a synthesized one to fall back on
+    assert.match(audio, new RegExp(`\\n    ${name}: \\(`), `${name} has a synthesized fallback`);
+  }
+  const samples = used.map((m) => m[2]);
+  for (const k of ['hover', 'start', 'over', 'dash', 'ready', 'glitch', 'near', 'critical', 'score', 'crowd']) assert.ok(samples.includes(k), `${k} is used`);
+  assert.ok(!used.some((m) => m[1] === 'packet' || m[1] === 'type'), 'what is heard many times a second stays synthesized');
+  assert.match(audio, /createSampler\(ctx, sfxGain\)/);
+  const kitV = src('defrag/js/rules.js').match(/glitchcade-kit\.js\?v=([\w-]+)/)[1];
+  assert.ok(audio.includes(`glitchcade-kit.js?v=${kitV}'`), 'the kit at the version DEFRAG loads');
+  // the page: the pixel countdown, GO, the hover sound, and the cues the recordings are for
+  assert.match(game, /drawCountdown\(ctx, String\(n\)/);
+  assert.match(game, /drawCountdown\(ctx, 'GO'/);
+  assert.match(game, /mountKit\(\{.*hover: \(\) => audio\.sfx\('hover'\)/);
+  for (const cue of ['start', 'ready', 'critical']) assert.match(game, new RegExp(`audio\\.sfx\\('${cue}'\\)`), `game.js plays ${cue}`);
 });
 
 test('both cabinets draw with the same neon.js', () => {
