@@ -34,5 +34,7 @@ then open `http://localhost:5180/signal/`. It needs a server (the game is ES mod
 - **The sentient ball**, with LOYAL, GRUDGE, SHOW-OFF and MOURNING. It talks.
 - **The static**, which talks more. It reads your save, the clock, and what you did in the other cabinets.
 - **Glitchcade coins**: 2 a maze, 10 for the tenth, into the same wallet as the other games.
+- **Easy, Medium and Hard** (glitchcade-kit.js, shared with DEFRAG and Black-Hole Nexus): the static's speed, how long an override lasts, balls to start with, how often and how suddenly the traps fire, and THE EYE's shots. Medium is the game as it was made; Hard scores x1.5 and is still beaten by the bot.
+- **18 achievements** (two secret), each paying a few coins, and a **guided first run** that teaches steering, early turns, the dash, the tunnel, overrides, Heat, the warnings and THE EYE. Settings → Tutorial plays it again.
 
 How it is put together, what the static can and cannot do, and what was measured: [docs/signal-lost.md](../docs/signal-lost.md).

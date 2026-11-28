@@ -637,13 +637,17 @@ const GlitchSave = (function() {
   const KEYCODE_RE = /^[A-Za-z0-9]{1,32}$/;
   const num = (v, lo = 0, hi = 1e9) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : null; };
 
-  // A cabinet's own record: a flat object of numbers and switches.
+  // A cabinet's own record: a flat object of numbers, switches and short
+  // settings words (a difficulty, a touch mode). Each game's js/rules.js
+  // cleans it again when its page loads it.
+  const CABINET_FIELDS = 80;
   const cabinetRecord = (v) => {
     if (!v || typeof v !== "object" || Array.isArray(v)) return null;
     const out = {};
-    Object.keys(v).slice(0, 30).forEach((k) => {
+    Object.keys(v).slice(0, CABINET_FIELDS).forEach((k) => {
       if (!ID_RE.test(k)) return;
       if (typeof v[k] === "boolean") out[k] = v[k];
+      else if (typeof v[k] === "string") { if (v[k].length <= 20 && ID_RE.test(v[k])) out[k] = v[k]; }
       else { const n = num(v[k]); if (n !== null) out[k] = Math.floor(n); }
     });
     return out;

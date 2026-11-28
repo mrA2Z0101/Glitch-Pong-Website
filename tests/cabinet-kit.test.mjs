@@ -89,6 +89,18 @@ test('the tutorial shows each step until it is done, then fillers, then finishes
   assert.equal(skipped.tick(0.1, e), null);
 });
 
+test('the save export carries every field of every cabinet\'s save', async () => {
+  const fs = await import('node:fs');
+  const site = fs.readFileSync(new URL('../glitchpong-site.js', import.meta.url), 'utf8');
+  const cap = Number(site.match(/const CABINET_FIELDS = (\d+);/)[1]);
+  for (const g of K.ACH_GAMES) {
+    const R = await import(`../${g}/js/rules.js`);
+    const n = Object.keys(R.defaultSave()).length;
+    assert.ok(n <= cap, `${g}'s save has ${n} fields; the export carries ${cap}`);
+    for (const [k, v] of Object.entries(R.defaultSave())) assert.ok(['number', 'boolean', 'string'].includes(typeof v), `${g}.${k} is flat`);
+  }
+});
+
 test('the save export and Reset Progress know the achievement record', () => {
   const read = (p) => import('node:fs').then((fs) => fs.readFileSync(new URL('../' + p, import.meta.url), 'utf8'));
   return Promise.all([read('glitchpong-site.js'), read('glitchpong-admin.js')]).then(([site, admin]) => {

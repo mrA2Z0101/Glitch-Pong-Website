@@ -97,6 +97,15 @@ canvas#game{
 #nullLine i{display:inline-block;width:9px;height:17px;margin-left:3px;vertical-align:-2px;background:#d9c8ff;animation:caret .8s steps(1) infinite}
 @keyframes caret{50%{opacity:0}}
 body.portrait #nullLine{font-size:24px;max-width:94%}
+/* the lesson's panel (glitchcade-kit.js). On a wide screen it sits in the space left of the maze;
+   upright it takes the static's place straight under the maze, above the touch pad, and the
+   static's line steps aside while it is up. */
+body:not(.portrait) #kitTutor{left:10px;top:64px;transform:none;width:184px;padding:8px 12px 10px}
+body:not(.portrait) #kitTutor p{font-size:15px;text-align:left}
+body.portrait #kitTutor{top:638px;width:94%}
+body.portrait:has(#kitTutor.on) #nullLine{display:none}
+/* an achievement's pop-up, on a wide screen: in the space right of the maze, under the pause button */
+@media (min-width:701px){body #kitToasts{top:max(118px,15vh);max-width:300px}}
 /* the NO SIGNAL screen that isn't one */
 #crash{position:absolute;inset:0;z-index:45;display:none;flex-direction:column;justify-content:center;gap:10px;
   padding:0 12%;background:#05060c repeating-linear-gradient(0deg, rgba(255,255,255,.07) 0 1px, transparent 1px 3px);color:#e9e2ff;font-family:'VT323',monospace;font-size:24px;letter-spacing:1.5px;text-align:left}
@@ -261,8 +270,11 @@ body.touch #setPad{display:inline-block}
 body.touch #setPad + .hint{display:block}
 body.touch:not(.portrait) #nullLine{max-width:58%}
 body.touch.portrait #nullLine{bottom:136px}
-/* upright with the pad: the static's line sits straight under the maze, above the controls */
-body.touch.portrait:not(.pad-off) #nullLine{top:622px;bottom:auto}
+/* upright with the pad: while a run is on, the static's line sits straight under the maze, above the
+   controls. With a menu up the pad is gone, and the line goes back down out of the menu's way. */
+body.touch.portrait.playing:not(.pad-off) #nullLine{top:622px;bottom:auto}
+/* the record is a long list upright: the line steps aside for it, as it does for the kit's screens */
+body.portrait:has(#scrRecord.on) #nullLine{display:none}
 /* touch screens show the cabinet scaled down, so the small print is set larger */
 body.touch .hlab{font-size:13px;letter-spacing:2px;opacity:.9}
 body.touch .hval{font-size:32px}
@@ -333,6 +345,7 @@ body.reduced-fx .px-title{animation:none}
       <div class="px-row">
         <button id="btnHow" class="px-btn sm" type="button">How to play</button>
         <button id="btnRecord" class="px-btn sm" type="button">What it keeps</button>
+        <button id="btnAchv" class="px-btn sm" type="button">Achievements</button>
       </div>
       <button id="btnExit" class="px-btn arcade" type="button" style="display:none">Exit to arcade</button>
       <div class="menu-stats">
@@ -383,6 +396,8 @@ body.reduced-fx .px-title{animation:none}
         <span class="hint">The line of text under the screen. It also stops touching your HUD.</span>
         <button id="setPad" class="small" type="button">Touch pad: Left</button>
         <span class="hint">Which thumb steers. Off: no pad, swipe anywhere instead.</span>
+        <button id="setTutorial" class="small" type="button">Tutorial: Done</button>
+        <span class="hint">Set it to run again: the next run on Easy or Medium starts with the lesson.</span>
         <button id="setSaver" class="small" type="button">Battery saver: Off</button>
         <span class="hint">Fewer frames and smaller glows. Shared with the whole arcade.</span>
         <button id="setSkin" class="small" type="button">Ball skin</button>
@@ -390,7 +405,7 @@ body.reduced-fx .px-title{animation:none}
         <button id="setTrail" class="small" type="button">Ball trail</button>
         <span class="hint">Also from the Store.</span>
         <button id="setReset" class="small warn" type="button">Erase what it keeps</button>
-        <span class="hint">Scores and counts for this cabinet only. Coins and the other games are untouched.</span>
+        <span class="hint">Scores and counts for this cabinet only. Coins, achievements and the other games are untouched.</span>
       </div>
       <button class="small back" type="button">Back</button>
     </div>
@@ -403,6 +418,7 @@ body.reduced-fx .px-title{animation:none}
         <button id="btnPauseSettings" class="small" type="button">Settings</button>
         <button id="btnQuit" class="small warn" type="button">End run</button>
       </div>
+      <button id="btnSkipTut" class="small" type="button" style="display:none">Skip the tutorial</button>
     </div>
 
     <div id="scrWon" class="screen">
@@ -443,6 +459,6 @@ body.reduced-fx .px-title{animation:none}
 <!-- shared with the arcade, from the folder above -->
 <script src="../glitchcade-power.js?v=power-1"></script>
 <script src="../glitchpong-cosmetics.js?v=cosmetics-4"></script>
-<script type="module" src="js/game.js?v=1"></script>
+<script type="module" src="js/game.js?v=2"></script>
 </body>
 </html>
