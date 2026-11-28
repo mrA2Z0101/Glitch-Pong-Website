@@ -89,6 +89,33 @@ test('the tutorial shows each step until it is done, then fillers, then finishes
   assert.equal(skipped.tick(0.1, e), null);
 });
 
+test('levels: a curve to 30, and XP past the top is kept', () => {
+  assert.deepEqual(K.levelFromXp(0), { level: 1, into: 0, need: K.xpToNext(1), progress: 0 });
+  assert.equal(K.levelFromXp(K.xpForLevel(3)).level, 3);
+  assert.equal(K.levelFromXp(K.xpForLevel(3) - 1).level, 2);
+  assert.equal(K.levelFromXp(1e12).level, K.LEVEL_MAX);
+  assert.equal(K.levelFromXp(-5).level, 1);
+  for (let l = 2; l < K.LEVEL_MAX; l++) assert.ok(K.xpToNext(l) > K.xpToNext(l - 1), 'each level takes longer');
+});
+
+test('upgrades: the one above first, then the level, then the credits', () => {
+  const ups = [{ id: 'a', name: 'A', cost: 100, max: 2 }, { id: 'b', name: 'B', cost: 300, max: 1 }];
+  const tree = [{ name: 'X', nodes: ['a', 'b'] }];
+  const save = { credits: 1000, up_a: 0, up_b: 0 };
+  assert.equal(K.upgradeState(tree, ups, 'b', save, 99).state, 'locked', 'needs A first');
+  assert.equal(K.buyUpgrade(tree, ups, 'a', save, 1), true);
+  assert.deepEqual([save.credits, save.up_a], [900, 1]);
+  assert.equal(K.upgradeState(tree, ups, 'b', save, 1).state, 'level', `needs level ${K.TIER_LEVELS[1]}`);
+  assert.equal(K.upgradeState(tree, ups, 'a', save, 1).cost, 160, 'each rank costs more');
+  assert.equal(K.buyUpgrade(tree, ups, 'b', save, K.TIER_LEVELS[1]), true);
+  assert.equal(K.buyUpgrade(tree, ups, 'b', save, 99), false, 'one rank only');
+  assert.equal(K.upgradeState(tree, ups, 'b', save, 99).state, 'max');
+  const poor = { credits: 50 };
+  assert.deepEqual([K.upgradeState(tree, ups, 'a', poor, 1).state, K.upgradeState(tree, ups, 'a', poor, 1).short], ['short', 50]);
+  assert.equal(K.buyUpgrade(tree, ups, 'a', poor, 1), false);
+  assert.deepEqual(K.ranksOf(ups, { up_a: 7, up_b: 'x' }), { a: 2, b: 0 }, 'clamped and cleaned');
+});
+
 test('the save export carries every field of every cabinet\'s save', async () => {
   const fs = await import('node:fs');
   const site = fs.readFileSync(new URL('../glitchpong-site.js', import.meta.url), 'utf8');

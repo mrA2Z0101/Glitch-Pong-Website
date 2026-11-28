@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import * as R from '../defrag/js/rules.js';
 import { BAD_LINES, BALL_LINES, EXIT_FLICKER, pick, fill } from '../defrag/js/voice.js';
 import { MUSIC } from '../defrag/js/audio.js';
-import { createAchievements, DIFFICULTY_IDS } from '../glitchcade-kit.js';
+import { createAchievements, DIFFICULTY_IDS, levelFromXp, TIER_LEVELS } from '../glitchcade-kit.js';
 
 // DEFRAG (cabinet 05), a glitched take on the falling-block puzzle: the rules
 // in defrag/js/rules.js and the two voices in defrag/js/voice.js. Runs are
@@ -683,10 +683,77 @@ test('the guided first run has a step for each control and for Heat and the glit
   assert.match(game, /tutorialDone/);
 });
 
+// ── levels and upgrades ──
+test('the upgrade tree: three branches of four, every upgrade in one place, dearer further down', () => {
+  assert.equal(R.UPGRADE_TREE.length, 3);
+  const placed = R.UPGRADE_TREE.flatMap((b) => b.nodes);
+  assert.deepEqual(placed.slice().sort(), R.UPGRADES.map((u) => u.id).sort());
+  for (const b of R.UPGRADE_TREE) {
+    assert.equal(b.nodes.length, 4);
+    const costs = b.nodes.map((id) => R.UPGRADES.find((u) => u.id === id).cost);
+    assert.deepEqual(costs, costs.slice().sort((x, y) => x - y), `${b.name}: deeper costs more`);
+  }
+  for (const u of R.UPGRADES) assert.ok(u.desc.length <= 60 && u.name === u.name.toUpperCase() && u.max >= 1, u.id);
+  // the save holds every rank, flat, and cleans what it is given
+  const clean = R.sanitizeSave({ up_sticky: 9, up_combo: -2, xp: 1234.5, credits: 'lots', upgradesOn: false });
+  assert.deepEqual([clean.up_sticky, clean.up_combo, clean.xp, clean.credits, clean.upgradesOn], [3, 0, 1234, 0, false]);
+  assert.equal(R.sanitizeSave({}).upgradesOn, true);
+});
+
+test('each upgrade does what it says', () => {
+  const all = Object.fromEntries(R.UPGRADES.map((u) => [u.id, u.max]));
+  const plain = R.createRun({ seed: 4 }), up = R.createRun({ seed: 4, upgrades: all });
+  assert.equal(up.backups, plain.backups + 2, 'SPARE BACKUP');
+  assert.ok(Math.abs(up.lockDelay - plain.lockDelay - 0.3) < 1e-9, 'STICKY HEADS');
+  assert.ok(up.fallMult > plain.fallMult && Math.abs(up.warnMult - 1.5) < 1e-9, 'UNDERCLOCK, EARLY WARNING');
+  advance(up, TUNE.INTRO + 0.05);
+  assert.equal(up.shield, true, 'BOOT SHIELD');
+  assert.ok(up.heat >= 20, 'PREHEAT');
+  // COLD BACKUP takes the first top-out in a sector, the shield the next, then backups go
+  const fill = () => { for (let y = 0; y < up.H; y++) up.board[y] = row(1, [y % COLS]); up.piece = null; };
+  fill(); let ev = advance(up, DT);
+  assert.ok(ev.some((e) => e.type === 'shieldUsed' && e.cold));
+  for (let y = 0; y < HIDDEN + Math.floor(up.rows * 2 / 3); y++) assert.ok(up.board[y].every((c) => c === 0), `DEEP RESTORE wiped row ${y}`);
+  fill(); ev = advance(up, DT);
+  assert.ok(ev.some((e) => e.type === 'shieldUsed' && !e.cold));
+  fill(); ev = advance(up, DT);
+  assert.ok(ev.some((e) => e.type === 'topOut'));
+  // QUICK STEP
+  const st = playing({ upgrades: { quick_step: 3 } });
+  setPiece(st, 'I', 1, 3, 4);
+  press(st, 'stepR');
+  assert.equal(st.stepCool, TUNE.STEP_COOL - 4.5);
+  // CONTIGUOUS WRITES and DATA MINER
+  const k = playing({ upgrades: { combo: 2 } });
+  readyOneRow(k); press(k, 'hard'); readyOneRow(k);
+  assert.equal(press(k, 'hard').find((e) => e.type === 'cleared').pts, TUNE.CLEAR_PTS[1] + TUNE.COMBO * 1.5);
+  const base = R.createRun({ seed: 1 }), mined = R.createRun({ seed: 1, upgrades: { data_miner: 2 } });
+  for (const x of [base, mined]) Object.assign(x.stats, { sectors: 3, lines: 30, eyes: 1, quads: 1 });
+  assert.equal(R.runReward(mined).xp, Math.round(R.runReward(base).xp * 1.3));
+});
+
+test('runs earn XP and credits: a few runs open the next tier, Hard earns more, and maxed upgrades keep it fair', () => {
+  const quick = botRun(3, 240), full = botRun(2, 1800);
+  const q = R.runReward(quick.s), f = R.runReward(full.s);
+  assert.ok(q.xp > 0 && q.credits > 0);
+  assert.ok(f.xp > q.xp * 2 && f.credits > q.credits * 2, 'a longer run earns more');
+  assert.ok(levelFromXp(f.xp).level >= TIER_LEVELS[1], `one full run reaches level ${TIER_LEVELS[1]}: ${f.xp} XP`);
+  const cheapest = Math.min(...R.UPGRADES.map((u) => u.cost));
+  assert.ok(f.credits >= cheapest * 2, `a full run buys a couple of upgrades: ${f.credits} CR`);
+  const hard = R.createRun({ seed: 1, difficulty: 'hard' }), med = R.createRun({ seed: 1 });
+  for (const x of [hard, med]) Object.assign(x.stats, { sectors: 3, lines: 30, eyes: 0, quads: 0 });
+  assert.ok(R.runReward(hard).xp > R.runReward(med).xp);
+  assert.ok(R.levelTitle(1) && R.levelTitle(30) && R.levelTitle(1) !== R.levelTitle(30));
+  // with everything bought the game still plays: the bot still restores the drive
+  const all = Object.fromEntries(R.UPGRADES.map((u) => [u.id, u.max]));
+  const maxed = botRun(1, 1800, { upgrades: all });
+  assert.equal(maxed.s.phase, 'won');
+});
+
 // ── the two voices ──
 const FULL = {
   runs: 7, next: 8, topOuts: 21, quads: 9, best: 5000, restored: 2, coins: 44, hour: 2, input: 'touch', cabinet: true,
-  pongEyes: 4, nexusEaten: 6, staticCaught: 3, sector: 4, backups: 2, away: 12, name: 'PING', ach: 'FULL DEFRAG'
+  pongEyes: 4, nexusEaten: 6, staticCaught: 3, sector: 4, backups: 2, away: 12, name: 'PING', ach: 'FULL DEFRAG', level: 7, title: 'BLOCK MOVER'
 };
 
 test('BAD SECTOR talks in capitals, the ball in lower case, and no line is left with a hole in it', () => {
@@ -749,6 +816,7 @@ test('the page loads the arcade\'s shared files at the arcade\'s versions, and i
   assert.ok(html.includes('id="setTouch"'), 'a setting for buttons or gestures');
   assert.ok(html.includes('id="scrWon"'), 'a screen for beating the game');
   assert.ok(html.includes('id="btnAchv"') && html.includes('id="setTutorial"'), 'achievements, and the tutorial again');
+  assert.ok(html.includes('id="btnShop"') && html.includes('id="oGain"') && html.includes('id="mLevel"'), 'upgrades, what a run earned, the level');
   // every sector has music, and every file is one the other cabinets already ship
   for (const x of R.SECTORS) assert.ok(MUSIC[x.rule] && MUSIC[x.rule].length, `music for ${x.name}`);
   assert.ok(MUSIC.menu && MUSIC.eye);

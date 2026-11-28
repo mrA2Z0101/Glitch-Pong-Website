@@ -203,6 +203,7 @@ button{
 .px-btn:hover{filter:brightness(1.13);transform:translateY(-2px)}
 .px-btn:active{transform:translateY(4px)}
 .px-btn.red{color:#ec8080}
+.px-btn.amber{color:#ffd27a}
 .px-btn.sm{font-size:8px;min-width:0;flex:1;padding:10px 4px;letter-spacing:0;border-radius:9px;
   box-shadow:inset 0 2px 0 rgba(196,255,222,.24),inset 0 -4px 0 rgba(0,0,0,.3),inset 0 0 0 2px #2c5344,0 4px 0 #21402f,0 7px 11px rgba(0,0,0,.5)}
 .px-row{display:flex;gap:8px;flex-wrap:nowrap;justify-content:center;margin-top:2px;width:340px;max-width:78vw}
@@ -341,6 +342,7 @@ body.reduced-fx .px-title{animation:none}
       <p class="px-sub">Cabinet 04 // there are four of us and one of you</p>
       <h1 class="px-title">SIGNAL<br>LOST</h1>
       <button id="btnPlay" class="px-btn" type="button">Play</button>
+      <button id="btnShop" class="px-btn amber" type="button">Upgrades</button>
       <button id="btnSettings" class="px-btn red" type="button">Settings</button>
       <div class="px-row">
         <button id="btnHow" class="px-btn sm" type="button">How to play</button>
@@ -349,6 +351,7 @@ body.reduced-fx .px-title{animation:none}
       </div>
       <button id="btnExit" class="px-btn arcade" type="button" style="display:none">Exit to arcade</button>
       <div class="menu-stats">
+        <span>Level<b id="mLevel">1</b></span>
         <span>Best<b id="mBest">0</b></span>
         <span>Deepest<b id="mSector">—</b></span>
         <span>◎ Coins<b id="mCoins">0</b></span>
@@ -405,7 +408,7 @@ body.reduced-fx .px-title{animation:none}
         <button id="setTrail" class="small" type="button">Ball trail</button>
         <span class="hint">Also from the Store.</span>
         <button id="setReset" class="small warn" type="button">Erase what it keeps</button>
-        <span class="hint">Scores and counts for this cabinet only. Coins, achievements and the other games are untouched.</span>
+        <span class="hint">Scores, counts, levels, credits and upgrades for this cabinet only. Coins, achievements and the other games are untouched.</span>
       </div>
       <button class="small back" type="button">Back</button>
     </div>
@@ -438,6 +441,7 @@ body.reduced-fx .px-title{animation:none}
       <h2 class="st" id="oTitle">GAME OVER</h2>
       <div class="bigscore" id="oScore">0</div>
       <div class="statline" id="oStats"></div>
+      <div id="oGain"></div>
       <p class="cause" id="oCause"></p>
       <div class="row">
         <button id="btnRetry" class="primary" type="button">Again</button>
@@ -459,6 +463,6 @@ body.reduced-fx .px-title{animation:none}
 <!-- shared with the arcade, from the folder above -->
 <script src="../glitchcade-power.js?v=power-1"></script>
 <script src="../glitchpong-cosmetics.js?v=cosmetics-4"></script>
-<script type="module" src="js/game.js?v=2"></script>
+<script type="module" src="js/game.js?v=3"></script>
 </body>
 </html>

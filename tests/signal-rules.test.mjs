@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as R from '../signal/js/rules.js';
 import { STATIC_LINES, BALL_LINES, EXIT_FLICKER, pick, fill } from '../signal/js/voice.js';
-import { createAchievements, DIFFICULTY_IDS } from '../glitchcade-kit.js';
+import { createAchievements, DIFFICULTY_IDS, levelFromXp, TIER_LEVELS } from '../glitchcade-kit.js';
 
 // Signal Lost (cabinet 04), a glitched take on the maze chase: the rules in
 // signal/js/rules.js and the two voices in signal/js/voice.js. The run is
@@ -101,10 +101,14 @@ test('the static is never as fast as the ball, and gets better at junctions', ()
       assert.ok(R.lapseChance(n, d) > 0, id);
     }
   }
-  // and on a run, at the most it ever reaches, still under the ball's speed
+  // and on a run, at the most it ever reaches, still under the ball's speed, with or without every upgrade bought
+  const all = Object.fromEntries(R.UPGRADES.map((u) => [u.id, u.max]));
   for (const difficulty of DIFFICULTY_IDS) {
-    const s = R.createRun({ seed: 1, difficulty, maze: 40 });
-    assert.ok(R.chaserSpeed(s.n, s.diff) < TUNE.SPEED, difficulty);
+    for (const upgrades of [{}, all]) {
+      const s = R.createRun({ seed: 1, difficulty, maze: 40, upgrades });
+      assert.ok(R.chaserSpeed(s.n, s.diff) < TUNE.SPEED, difficulty);
+      assert.ok(R.staticSpeed(s) < TUNE.SPEED && R.staticSpeed(s) <= R.chaserSpeed(s.n, s.diff), `${difficulty}: no upgrade speeds the static up`);
+    }
   }
   assert.ok(R.chaserSpeed(10) > R.chaserSpeed(1));
   assert.ok(R.lapseChance(10) < R.lapseChance(1));
@@ -548,10 +552,9 @@ test('the save: junk is dropped, runs are folded in, bests only go up', () => {
   assert.equal(R.sanitizeSave({ tutorialDone: 1 }).tutorialDone, true);
   assert.equal(R.sanitizeSave({ bestHard: '77.5', packets: -4 }).bestHard, 77);
   assert.equal(R.sanitizeSave({ packets: -4 }).packets, 0);
-  // Glitch Pong's save export carries the first 30 fields, numbers and switches only:
-  // every one of them that is a count fits in that
-  const keys = Object.keys(R.defaultSave()), carried = keys.slice(0, 30);
-  for (const k of keys) if (typeof R.defaultSave()[k] !== 'string') assert.ok(carried.includes(k), `${k} travels with the export`);
+  // Glitch Pong's save export carries the first CABINET_FIELDS fields: every one of them fits in that
+  const cap = Number(src('glitchpong-site.js').match(/const CABINET_FIELDS = (\d+);/)[1]);
+  assert.ok(Object.keys(R.defaultSave()).length <= cap, `${Object.keys(R.defaultSave()).length} fields; the export carries ${cap}`);
 });
 
 // ── difficulty and achievements ──
@@ -608,15 +611,22 @@ test('Easy, Medium and Hard: slower and kinder, the game as made, faster and mea
 test('the achievements: ids that survive the save, goals the game can reach, and they unlock mid-run', () => {
   const ids = R.ACHIEVEMENTS.map((a) => a.id);
   assert.equal(new Set(ids).size, ids.length);
-  assert.ok(R.ACHIEVEMENTS.length >= 16 && R.ACHIEVEMENTS.length <= 18);
-  assert.equal(R.ACHIEVEMENTS.filter((a) => a.secret).length, 2);
+  assert.ok(R.ACHIEVEMENTS.length >= 16 && R.ACHIEVEMENTS.length <= 21);
+  assert.equal(R.ACHIEVEMENTS.filter((a) => a.secret).length, 3);
+  // the upgrade ones: the first, level 10, and (secret) every rank of every upgrade
+  const allUp = R.ACHIEVEMENTS.find((a) => a.id === 'all_upgrades');
+  assert.equal(allUp.goal, R.UPGRADES.reduce((a, u) => a + u.max, 0));
+  assert.ok(allUp.secret && R.ACHIEVEMENTS.some((a) => a.id === 'first_upgrade') && R.ACHIEVEMENTS.some((a) => a.id === 'level_10'));
+  const rich = Object.assign(R.defaultSave(), { xp: 1e9 }, Object.fromEntries(R.UPGRADES.map((u) => ['up_' + u.id, u.max])));
+  const top = R.achievementStats(rich, null);
+  assert.deepEqual([top.level, top.upgrades], [30, allUp.goal]);
   const stats = R.achievementStats(R.defaultSave(), null);
   for (const a of R.ACHIEVEMENTS) {
     assert.match(a.id, /^[a-z0-9_-]{1,40}$/);
     assert.ok(a.stat in stats, `${a.id}: ${a.stat} is something the game counts`);
     assert.ok(a.goal >= 1 && a.name === a.name.toUpperCase() && a.desc.length <= 80, a.id);
     assert.ok(a.coins === undefined || (a.coins >= 2 && a.coins <= 15), `${a.id}: pays what the other cabinets pay`);
-    assert.equal(stats[a.stat], 0, `${a.id}: nothing is unlocked on a fresh save`);
+    assert.ok(stats[a.stat] < a.goal, `${a.id}: nothing is unlocked on a fresh save`);
   }
   // a run in progress counts toward them as it goes
   const save = R.defaultSave();
@@ -661,10 +671,112 @@ test('the guided first run has a step for each control, and for overrides, Heat,
   assert.equal(s.stats.tunnels, 1);
 });
 
+// ── levels and upgrades ──
+test('the upgrade tree: three branches of four, every upgrade in one place, dearer further down', () => {
+  assert.equal(R.UPGRADES.length, 12);
+  assert.equal(R.UPGRADE_TREE.length, 3);
+  const placed = R.UPGRADE_TREE.flatMap((b) => b.nodes);
+  assert.deepEqual(placed.slice().sort(), R.UPGRADES.map((u) => u.id).sort());
+  for (const b of R.UPGRADE_TREE) {
+    assert.equal(b.nodes.length, 4);
+    const costs = b.nodes.map((id) => R.UPGRADES.find((u) => u.id === id).cost);
+    assert.deepEqual(costs, costs.slice().sort((x, y) => x - y), `${b.name}: deeper costs more`);
+  }
+  for (const u of R.UPGRADES) {
+    assert.match(u.id, /^[a-z0-9_]{1,30}$/);
+    assert.ok(u.desc.length <= 60 && u.name === u.name.toUpperCase() && u.max >= 1 && u.max <= 3, u.id);
+    assert.ok(u.cost >= 150 && u.cost <= 1400, u.id);
+  }
+  // the save holds every rank, flat, and cleans what it is given
+  const clean = R.sanitizeSave({ up_quick_dash: 9, up_bounty: -2, xp: 1234.5, credits: 'lots', upgradesOn: false });
+  assert.deepEqual([clean.up_quick_dash, clean.up_bounty, clean.xp, clean.credits, clean.upgradesOn], [3, 0, 1234, 0, false]);
+  assert.equal(R.sanitizeSave({}).upgradesOn, true);
+  assert.equal(R.defaultSave().up_jammer, 0);
+  // no upgrades: the game exactly as made
+  const plain = R.createRun({ seed: 4 }), none = R.createRun({ seed: 4, upgrades: {} });
+  assert.deepEqual([plain.balls, plain.warnMult, plain.chaserMult, plain.dashT, plain.dashCoolT, plain.ball.inv], [TUNE.BALLS, 1, 1, TUNE.DASH_T, TUNE.DASH_COOL, 1]);
+  assert.deepEqual([none.balls, none.warnMult, none.chaserMult], [plain.balls, plain.warnMult, plain.chaserMult]);
+});
+
+test('each upgrade does what it says', () => {
+  const all = Object.fromEntries(R.UPGRADES.map((u) => [u.id, u.max]));
+  const plain = R.createRun({ seed: 4 }), up = R.createRun({ seed: 4, upgrades: all });
+  assert.equal(up.balls, plain.balls + 2, 'SPARE BALL');
+  assert.equal(up.ball.inv - plain.ball.inv, 4, 'CLEAN START: 2 s a rank');
+  assert.ok(Math.abs(up.warnMult - 1.5) < 1e-9, 'EARLY WARNING: 25% a rank');
+  assert.ok(Math.abs(R.staticSpeed(up) - R.staticSpeed(plain) * 0.92) < 1e-9, 'JAMMER: 4% a rank');
+  assert.ok(up.heat >= 20 && plain.heat === 0, 'PREHEAT');
+  // LONG OVERRIDE
+  const lo = playing({ upgrades: { long_override: 2 } });
+  const o = R.xy([...lo.maze.overrides][0]);
+  const c = loose(lo, 0, o.x + 3, o.y);
+  put(lo.ball, o.x, o.y + 1);
+  const ov = advance(lo, 0.25, { dir: UP }).find((e) => e.type === 'override');
+  assert.equal(ov.time, R.frightTime(1) + 2);
+  assert.ok(c.fright > R.frightTime(1) + 1.5);
+  // QUICK DASH and LONG DASH
+  const d = playing({ upgrades: { quick_dash: 3, long_dash: 2 } });
+  put(d.ball, 1, 1);
+  advance(d, 0.02, { dir: RIGHT });
+  advance(d, DT, { dir: RIGHT, dash: true });
+  assert.ok(Math.abs(d.dashCool - (TUNE.DASH_COOL - 3)) < 0.05 && d.dash > TUNE.DASH_T + 0.15, `${d.dashCool} ${d.dash}`);
+  // EARLY WARNING on a real warning: the train's signals
+  const w = playing({ maze: 9, upgrades: { early_warning: 2 } });
+  w.trainT = 0.01;
+  advance(w, 0.05, {});
+  assert.ok(w.line && w.line.t > TUNE.TRAIN_WARN * 1.45, `${w.line && w.line.t}`);
+  // BACKUP SIGNAL: the first hit in a maze costs nothing, the next one does
+  const b = playing({ upgrades: { backup_signal: 1 } });
+  put(b.ball, 3, 1); loose(b, 0, 3, 1);
+  let ev = advance(b, 0.1, {});
+  assert.ok(ev.some((e) => e.type === 'backupSignal'));
+  assert.equal(b.balls, TUNE.BALLS);
+  b.ball.inv = 0;
+  put(b.ball, 3, 1); put(b.chasers[0], 3, 1);
+  ev = advance(b, 0.2, {});
+  assert.ok(ev.some((e) => e.type === 'ballLost'));
+  // PACKET SNIFFER and BOUNTY
+  const p = playing({ upgrades: { sniffer: 3, bounty: 2 } });
+  put(p.ball, 9, 13);
+  assert.equal(advance(p, 0.4, { dir: LEFT }).find((e) => e.type === 'packet').pts, TUNE.PACKET * 1.6);
+  const g = playing({ upgrades: { bounty: 2 } });
+  const k = loose(g, 1, 4, 1);
+  k.fright = 5;
+  put(g.ball, 4, 1);
+  assert.equal(advance(g, 0.2, {}).find((e) => e.type === 'catch').pts, TUNE.CATCH * 1.5);
+  // SIGNAL BOOST
+  const base = R.createRun({ seed: 1 }), boosted = R.createRun({ seed: 1, upgrades: { signal_boost: 2 } });
+  for (const x of [base, boosted]) Object.assign(x.stats, { mazes: 3, packets: 600, catches: 4, eyes: 1 });
+  assert.equal(R.runReward(boosted).xp, Math.round(R.runReward(base).xp * 1.3));
+  assert.equal(R.runReward(boosted).credits, Math.round(R.runReward(base).credits * 1.3));
+});
+
+test('runs earn XP and credits: a few runs open the next tier, Hard earns more, and maxed upgrades keep it fair', () => {
+  const quick = botRun(3, 240), full = longRun(2);
+  const q = R.runReward(quick.s), f = R.runReward(full.s);
+  if (process.env.SHOW_SCORES) console.log('rewards: quick', q, 'full', f);
+  assert.ok(q.xp > 0 && q.credits > 0);
+  assert.ok(f.xp > q.xp * 2 && f.credits > q.credits * 2, 'a longer run earns more');
+  assert.ok(levelFromXp(f.xp).level >= TIER_LEVELS[1], `one full run reaches level ${TIER_LEVELS[1]}: ${f.xp} XP`);
+  const cheapest = Math.min(...R.UPGRADES.map((u) => u.cost));
+  assert.ok(f.credits >= cheapest * 2, `a full run buys a couple of upgrades: ${f.credits} CR`);
+  const hard = R.createRun({ seed: 1, difficulty: 'hard' }), med = R.createRun({ seed: 1 }), easy = R.createRun({ seed: 1, difficulty: 'easy' });
+  for (const x of [hard, med, easy]) Object.assign(x.stats, { mazes: 3, packets: 600, catches: 4, eyes: 1 });
+  assert.ok(R.runReward(hard).xp > R.runReward(med).xp && R.runReward(med).xp > R.runReward(easy).xp);
+  assert.ok(R.runReward(hard).credits > R.runReward(med).credits);
+  assert.equal(R.LEVEL_TITLES.length, 10);
+  assert.ok(R.levelTitle(1) && R.levelTitle(30) && R.levelTitle(1) !== R.levelTitle(30));
+  for (const t of R.LEVEL_TITLES) assert.match(t, /^[A-Z ]+$/);
+  // with everything bought the game still plays: the bot still restores the signal
+  const all = Object.fromEntries(R.UPGRADES.map((u) => [u.id, u.max]));
+  const maxed = botRun(1, 1100, { upgrades: all });
+  assert.equal(maxed.s.phase, 'won', `maxed: reached ${maxed.s.n}`);
+});
+
 // ── the two voices ──
 const FULL = {
   runs: 7, next: 8, caughtBy: 21, catches: 9, best: 5000, restored: 2, coins: 44, hour: 2, input: 'touch', cabinet: true,
-  pongRally: 41, pongWins: 3, pongEyes: 4, bpSectors: 12, nexusEaten: 6, maze: 4, balls: 2, away: 12, name: 'PING', ach: 'BURST TRANSMISSION'
+  pongRally: 41, pongWins: 3, pongEyes: 4, bpSectors: 12, nexusEaten: 6, maze: 4, balls: 2, away: 12, name: 'PING', ach: 'BURST TRANSMISSION', level: 7, title: 'SIGNAL CHASER'
 };
 
 test('the static talks in capitals, the ball in lower case, and no line is left with a hole in it', () => {
@@ -728,7 +840,9 @@ test('the page loads the arcade\'s shared files at the arcade\'s versions, and i
   assert.ok(html.includes('id="setPad"'), 'a setting for where the pad sits');
   assert.ok(html.includes('id="scrWon"'), 'a screen for beating the game');
   assert.ok(html.includes('id="btnAchv"') && html.includes('id="setTutorial"') && html.includes('id="btnSkipTut"'), 'achievements, the tutorial again, and a way out of it');
-  assert.ok(src('signal/js/rules.js').includes("from '../../glitchcade-kit.js?v=kit-1'"), 'the kit at the version DEFRAG loads');
+  assert.ok(html.includes('id="btnShop"') && html.includes('id="oGain"') && html.includes('id="mLevel"'), 'upgrades, what a run earned, the level');
+  const kitV = src('defrag/js/rules.js').match(/glitchcade-kit\.js\?v=([\w-]+)/)[1];
+  assert.ok(src('signal/js/rules.js').includes(`from '../../glitchcade-kit.js?v=${kitV}'`), 'the kit at the version DEFRAG loads');
   // every maze has music, and every file is one the other cabinets already ship
   const audio = src('signal/js/audio.js');
   for (const m of R.MAZES) assert.match(audio, new RegExp(`\\n  ${m.rule}: \\[`), `music for ${m.name}`);

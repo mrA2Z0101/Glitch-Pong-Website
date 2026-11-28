@@ -123,6 +123,19 @@ Coins are the same on all three. Play asks which one; the last choice is remembe
 
 **What it keeps** shows the best score on each difficulty and every count the achievements read.
 
+### Levels and upgrades
+
+Every run earns XP and credits: XP for sectors, rows, full defrags and THE EYE; credits for sectors, rows and THE EYE. Both are scaled by the difficulty. One full run is worth about four levels at the start. Levels have ten names, from LOOSE FRAGMENT to CONTIGUOUS.
+
+| STORAGE | CONTROL | SCORE |
+|---|---|---|
+| **Spare Backup** (×2): +1 backup to start | **Sticky Heads** (×3): +0.1 s lock delay | **Power Cells** (×3): power cells 30% more often |
+| **Boot Shield**: every sector starts with a Phase Shield | **Quick Step** (×3): glitch step charges 1.5 s faster | **Contiguous Writes** (×3): combos score 25% more |
+| **Deep Restore**: a top-out wipes two thirds of the well | **Early Warning** (×2): glitch warnings 25% longer | **Preheat**: every sector starts at 20% Heat or more |
+| **Cold Backup**: the first top-out in a sector costs nothing | **Underclock** (×2): pieces fall 8% slower | **Data Miner** (×2): +15% XP and credits |
+
+The second row needs level 3, the third level 6, the fourth level 10. The bot still restores the drive with all of them bought.
+
 ## The ten sectors
 
 Each sector is one of Glitch Pong's arenas, with that arena's one rule, colour and music. A sector clears when enough rows have gone: 9 in the first, one more each sector, 18 in the tenth. The well starts empty in each. Pieces fall faster every sector.
@@ -214,4 +227,5 @@ The bot never tops out. It never panics, it sees the whole well, and it is not r
 | What is said | `voice.js` |
 | What a difficulty changes | `DIFFICULTY` in `rules.js` |
 | Achievements | `ACHIEVEMENTS` and `achievementStats` in `rules.js` |
+| Upgrades, rewards, level names | `UPGRADES`, `UPGRADE_TREE`, `runReward`, `LEVEL_TITLES` in `rules.js` |
 | The lesson | `TUTOR_STEPS` in `game.js` |

@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as R from '../nexus/js/rules.js';
 import { NULL_LINES, BALL_LINES, EXIT_FLICKER, pick, fill } from '../nexus/js/voice.js';
-import { createAchievements, DIFFICULTY_IDS } from '../glitchcade-kit.js';
+import { createAchievements, DIFFICULTY_IDS, levelFromXp, TIER_LEVELS } from '../glitchcade-kit.js';
 
 // Black-Hole Nexus (cabinet 03), a glitched take on the spin-and-thrust rock
 // shooter: the rules in nexus/js/rules.js and the two voices in nexus/js/voice.js. The run is played here by the same bot that
@@ -585,8 +585,10 @@ test('Easy, Medium and Hard: gentler and kinder, the game as made, faster and me
 test('the achievements: ids that survive the save, goals the game can reach, and they unlock mid-run', () => {
   const ids = R.ACHIEVEMENTS.map((a) => a.id);
   assert.equal(new Set(ids).size, ids.length);
-  assert.ok(R.ACHIEVEMENTS.length >= 16 && R.ACHIEVEMENTS.length <= 18);
-  assert.equal(R.ACHIEVEMENTS.filter((a) => a.secret).length, 2, 'two secrets');
+  assert.ok(R.ACHIEVEMENTS.length >= 16 && R.ACHIEVEMENTS.length <= 21);
+  assert.equal(R.ACHIEVEMENTS.filter((a) => a.secret).length, 3, 'three secrets');
+  const allUp = R.ACHIEVEMENTS.find((a) => a.id === 'all_upgrades');
+  assert.equal(allUp.goal, R.UPGRADES.reduce((a, u) => a + u.max, 0), 'every rank of every upgrade');
   const stats = R.achievementStats(R.defaultSave(), null);
   for (const a of R.ACHIEVEMENTS) {
     assert.match(a.id, /^[a-z0-9_-]{1,40}$/);
@@ -642,11 +644,113 @@ test('the guided first run has a step for each control, Heat, the warnings, THE 
   assert.match(game, /createAchievements\('nexus'/);
 });
 
+// ── levels and upgrades ──
+test('the upgrade tree: three branches of four, every upgrade in one place, dearer further down', () => {
+  assert.equal(R.UPGRADES.length, 12);
+  assert.equal(R.UPGRADE_TREE.length, 3);
+  const placed = R.UPGRADE_TREE.flatMap((b) => b.nodes);
+  assert.deepEqual(placed.slice().sort(), R.UPGRADES.map((u) => u.id).sort());
+  for (const b of R.UPGRADE_TREE) {
+    assert.equal(b.nodes.length, 4);
+    const costs = b.nodes.map((id) => R.UPGRADES.find((u) => u.id === id).cost);
+    assert.deepEqual(costs, costs.slice().sort((x, y) => x - y), `${b.name}: deeper costs more`);
+  }
+  for (const u of R.UPGRADES) {
+    assert.match(u.id, /^[a-z0-9_]{1,30}$/);
+    assert.ok(u.desc.length <= 60 && u.name === u.name.toUpperCase() && u.max >= 1 && u.max <= 3, u.id);
+    assert.ok(u.cost >= 150 && u.cost <= 1400, u.id);
+  }
+  // the save holds every rank, flat, and cleans what it is given
+  const clean = R.sanitizeSave({ up_thrusters: 9, up_rally: -2, up_slingshot: 1, xp: 1234.5, credits: 'lots', upgradesOn: false });
+  assert.deepEqual([clean.up_thrusters, clean.up_rally, clean.up_slingshot, clean.xp, clean.credits, clean.upgradesOn], [3, 0, 1, 1234, 0, false]);
+  assert.equal(R.sanitizeSave({}).upgradesOn, true);
+  for (const u of R.UPGRADES) assert.equal(R.defaultSave()['up_' + u.id], 0);
+  // no upgrades: the game exactly as made
+  const plain = R.createRun({ seed: 2 });
+  assert.deepEqual([plain.thrust, plain.turn, plain.pull, plain.warnMult, plain.chainWindow, plain.powerChance, plain.balls],
+    [TUNE.THRUST, TUNE.TURN, 1, 1, TUNE.CHAIN_WINDOW, TUNE.POWER_CHANCE, TUNE.BALLS]);
+  // what the achievements read
+  const save = R.defaultSave();
+  save.up_thrusters = 2; save.up_gyro = 1; save.xp = 1e6;
+  const st = R.achievementStats(save, null);
+  assert.equal(st.upgrades, 3);
+  assert.equal(st.level, 30);
+});
+
+test('each upgrade does what it says', () => {
+  const all = Object.fromEntries(R.UPGRADES.map((u) => [u.id, u.max]));
+  const plain = R.createRun({ seed: 4 }), up = R.createRun({ seed: 4, upgrades: all });
+  assert.equal(up.balls, plain.balls + 2, 'SPARE BALL');
+  assert.ok(Math.abs(up.thrust - TUNE.THRUST * 1.3) < 1e-9, 'THRUSTERS: 10% a rank');
+  assert.ok(Math.abs(up.turn - TUNE.TURN * 1.36) < 1e-9, 'GYROSCOPE: 12% a rank');
+  assert.ok(Math.abs(up.pull - 0.84) < 1e-9, 'ANCHOR: 8% less a rank');
+  assert.ok(Math.abs(up.warnMult - 1.5) < 1e-9, 'EARLY WARNING');
+  assert.ok(Math.abs(up.chainWindow - TUNE.CHAIN_WINDOW - 1.5) < 1e-9, 'LONG RALLY');
+  assert.ok(Math.abs(up.powerChance - TUNE.POWER_CHANCE * 1.9) < 1e-9, 'LUCKY BREAK');
+  assert.equal(up.shield, true, 'BOOT FIREWALL');
+  assert.ok(up.heat >= 25, 'PREHEAT');
+  // the flight really is faster: the same half second of turning goes further
+  const t0 = playing(), t1 = playing({ upgrades: { gyro: 3 } });
+  for (const x of [t0, t1]) place(x, 0, 200, 0);
+  advance(t0, 0.5, { right: true }); advance(t1, 0.5, { right: true });
+  assert.ok(Math.abs(t1.ball.a - t0.ball.a * 1.36) < 0.03);
+  // a warning lasts longer
+  const w = playing({ upgrades: { early_warning: 2 } });
+  place(w, 0, 240, 0);
+  w.heat = 60; w.surge = { state: 'idle', t: 0.01 };
+  advance(w, 0.05, { thrust: true });
+  assert.equal(w.surge.state, 'warn');
+  assert.ok(w.surge.t > TUNE.SURGE_WARN * 1.4, 'the breath is warned 50% longer');
+  // AFTERGLOW: a new ball is safe 2 s longer
+  const a = playing({ upgrades: { afterglow: 2 } });
+  debris(a, 2, { x: a.ball.x + 10, y: a.ball.y });
+  advance(a, 0.05);
+  assert.ok(Math.abs(a.ball.inv - (TUNE.RESPAWN_INV + 2)) < 0.1, `safe for ${a.ball.inv}`);
+  // SLINGSHOT: once a sector the horizon throws the ball back, with balls to spare
+  const sl = playing({ upgrades: { slingshot: 1 } });
+  place(sl, 2, sl.holeR + TUNE.BALL_R + 1);
+  let ev = advance(sl, 0.3);
+  assert.ok(ev.some((e) => e.type === 'slingshot'));
+  assert.equal(sl.balls, TUNE.BALLS);
+  place(sl, 2, sl.holeR + TUNE.BALL_R + 1);
+  ev = advance(sl, 0.3);
+  assert.ok(ev.some((e) => e.type === 'ballLost' && e.cause === 'eaten'), 'the second time it takes it');
+  // DEEP SALVAGE
+  const base = R.createRun({ seed: 1 }), mined = R.createRun({ seed: 1, upgrades: { deep_salvage: 2 } });
+  for (const x of [base, mined]) Object.assign(x.stats, { sectors: 3, broken: 120, eyes: 1 });
+  assert.equal(R.runReward(mined).xp, Math.round(R.runReward(base).xp * 1.3));
+  assert.equal(R.runReward(mined).credits, Math.round(R.runReward(base).credits * 1.3));
+});
+
+test('runs earn XP and credits: a full run opens the next tier, Hard earns more, and maxed upgrades keep it fair', () => {
+  const quick = botRun(3, 120), full = botRun(2, 420);
+  const q = R.runReward(quick.s), f = R.runReward(full.s);
+  assert.ok(q.xp > 0 && q.credits > 0);
+  assert.ok(f.xp > q.xp * 2 && f.credits > q.credits * 2, 'a longer run earns more');
+  assert.ok(levelFromXp(f.xp).level >= TIER_LEVELS[1], `one full run reaches level ${TIER_LEVELS[1]}: ${f.xp} XP`);
+  const cheapest = Math.min(...R.UPGRADES.map((u) => u.cost));
+  assert.ok(f.credits >= cheapest * 2, `a full run buys a couple of upgrades: ${f.credits} CR`);
+  const runs = DIFFICULTY_IDS.map((difficulty) => R.createRun({ seed: 1, difficulty }));
+  for (const x of runs) Object.assign(x.stats, { sectors: 3, broken: 120, eyes: 0 });
+  const xp = runs.map((x) => R.runReward(x).xp);
+  assert.ok(xp[0] < xp[1] && xp[1] < xp[2], `Easy earns less, Hard more: ${xp}`);
+  assert.equal(R.levelTitle(1), R.LEVEL_TITLES[0]);
+  assert.equal(R.LEVEL_TITLES.length, 10);
+  assert.ok(R.levelTitle(30) && R.levelTitle(1) !== R.levelTitle(30));
+  for (const t of R.LEVEL_TITLES) assert.equal(t, t.toUpperCase());
+  // with everything bought the game still plays: the bot still beats THE EYE, on Medium and on Hard
+  const all = Object.fromEntries(R.UPGRADES.map((u) => [u.id, u.max]));
+  for (const difficulty of ['medium', 'hard']) {
+    const maxed = botRun(1, 420, 1, { upgrades: all, difficulty }).s;
+    assert.ok(maxed.stats.eyes >= 1, `${difficulty}, maxed: reached ${maxed.sector}`);
+  }
+});
+
 // ── the two voices ──
 const FULL = {
   runs: 7, next: 8, ballsLost: 21, ballsEaten: 9, best: 5000, coins: 44, hour: 2, input: 'touch', cabinet: true,
   pongRally: 41, pongWins: 3, pongLosses: 5, bpSectors: 12, sector: 4, quota: 16, score: 1234, balls: 2, chain: 10, away: 12,
-  ach: 'NOBODY ON THE OTHER SIDE', startBalls: 3, tutoring: true
+  ach: 'NOTHING LEFT TO BOLT ON', startBalls: 3, tutoring: true, level: 30, title: 'THE ONE THAT GOT AWAY'
 };
 
 test('NULL talks in capitals, the ball in lower case, and no line is left with a hole in it', () => {
@@ -719,7 +823,7 @@ test('the page loads the arcade\'s shared files at the arcade\'s versions', () =
   assert.ok(html.indexOf('src="../glitchpong-cosmetics.js') < html.indexOf('src="js/game.js'), 'skins are loaded before the game asks for them');
   assert.match(html, /id="game"/, 'the arcade checks for this before it shows the frame');
   for (const k of ['left', 'right', 'thrust', 'fire']) assert.ok(html.includes(`data-k="${k}"`), `a touch button for ${k}`);
-  for (const id of ['btnAchv', 'setTutorial', 'btnSkipTut']) assert.ok(html.includes(`id="${id}"`), `the page has ${id}`);
+  for (const id of ['btnAchv', 'setTutorial', 'btnSkipTut', 'btnShop', 'oGain', 'mLevel']) assert.ok(html.includes(`id="${id}"`), `the page has ${id}`);
   // the music and the Eye are the other cabinets' files
   const audio = src('nexus/js/audio.js'), game = src('nexus/js/game.js');
   for (const m of [...audio.matchAll(/'\.\.\/([^']+\.mp3)'/g), ...game.matchAll(/'\.\.\/([^']+\.png)'/g)]) {

@@ -9,9 +9,9 @@
 import {
   TUNE, COLS, HIDDEN, COLORS, CODE, SHAPES, TOUCH_MODES, sectorSpec, linesFor,
   createRun, step, botInput, continueRun, heatMultiplier, pieceCells, ghostY, runRecap, recordRun, kindOfCode,
-  ACHIEVEMENTS, achievementStats, recordRestore, bestKey
+  ACHIEVEMENTS, achievementStats, recordRestore, bestKey, UPGRADES, UPGRADE_TREE, runReward, levelTitle
 } from './rules.js';
-import { createAchievements, createTutor, mountKit, achievementStore, difficultyOf } from '../../glitchcade-kit.js?v=kit-1';
+import { createAchievements, createTutor, mountKit, achievementStore, difficultyOf, levelFromXp, ranksOf, buyUpgrade } from '../../glitchcade-kit.js?v=kit-2';
 import { BAD_LINES, BALL_LINES, EXIT_FLICKER, AWAY_TITLE, pick } from './voice.js';
 import { Wallet, Save, Cabinet, Look, otherCabinets } from './wallet.js';
 import { createAudio } from './audio.js';
@@ -394,7 +394,7 @@ function onEvent(s, e, live) {
       break;
     case 'shieldUsed':
       snd('shield');
-      float(cx, wellMidY(s), 'PHASE SHIELD', C.cyan, 28);
+      float(cx, wellMidY(s), e.cold ? 'COLD BACKUP' : 'PHASE SHIELD', C.cyan, 28);
       fx.flash = 0.2; fx.glitch = 0.4;
       if (live) Bad.say('shieldUsed', null, { force: true });
       break;
@@ -437,7 +437,7 @@ function release() { held.left = held.right = false; held.dir = 0; input.soft = 
 function startRun(opts = {}) {
   audio.init();
   save.runs++; Save.write();
-  run = createRun(Object.assign({ moods: save.moods, difficulty: save.difficulty }, opts));
+  run = createRun(Object.assign({ moods: save.moods, difficulty: save.difficulty, upgrades: save.upgradesOn ? ranksOf(UPGRADES, save) : {} }, opts));
   view = run; fx = newFx(); acc = 0; release();
   mode = 'play';
   // the guided first run: once, from sector 1, on Easy or Medium
@@ -488,7 +488,13 @@ function endRun() {
   const s = run;
   mode = 'over';
   const fresh = recordRun(save, s);
+  // what the run earned toward levels and upgrades
+  const reward = runReward(s), xpBefore = save.xp;
+  save.xp += reward.xp;
+  save.credits += reward.credits;
   Save.write();
+  const lvBefore = levelFromXp(xpBefore).level, lvNow = levelFromXp(save.xp).level;
+  $('oGain').innerHTML = kit.gainHtml({ xp: reward.xp, credits: reward.credits, before: xpBefore, after: save.xp, titleOf: levelTitle });
   endTutorView();
   ach.check(achievementStats(save, null));
   const r = runRecap(s);
@@ -501,7 +507,8 @@ function endRun() {
   $('oStats').innerHTML = chips([['Sectors', r.sectors], ['Rows', r.lines], ['Full defrags', r.quads], ['Eyes survived', r.eyes], ['Time', clockOf(r.time)], ['Coins', '◎ ' + r.coins, true]]);
   $('oCause').innerHTML = r.cause && s.backups <= 0 ? `LAST BACKUP: <b>${r.cause}</b>` : '';
   show('scrOver');
-  Bad.say(fresh.best && r.score > 0 ? 'newBest' : 'gameOver', null, { force: true });
+  if (lvNow > lvBefore) { audio.sfx('extra'); Bad.say('levelUp', { level: lvNow, title: levelTitle(lvNow) }, { force: true }); }
+  else Bad.say(fresh.best && r.score > 0 ? 'newBest' : 'gameOver', null, { force: true });
   ballSay('gameOver');
   refreshMenu();
 }
@@ -689,6 +696,7 @@ function hud() {
 function refreshCoins() { set('vCoins', String(Wallet.get().coins)); set('mCoins', String(Wallet.get().coins)); }
 function refreshMenu() {
   set('mBest', save.best.toLocaleString('en-US'));
+  set('mLevel', String(levelFromXp(save.xp).level));
   set('mSector', save.restored ? `RESTORED x${save.restored}` : save.bestSector ? 'SECTOR ' + pad2(save.bestSector) : '—');
   refreshCoins();
 }
@@ -1266,6 +1274,24 @@ function click() { audio.init(); audio.sfx('click'); }
 
 $('btnPlay').onclick = () => { click(); pickDifficulty(); };
 $('btnRetry').onclick = () => { click(); audio.bend(1, 18000); startRun({ difficulty: run ? run.difficulty : save.difficulty }); };
+function openShop() {
+  const level = levelFromXp(save.xp).level;
+  kit.shop({
+    tree: UPGRADE_TREE, upgrades: UPGRADES, save, level, title: levelTitle(level), enabled: save.upgradesOn,
+    onBuy: (id) => {
+      if (!buyUpgrade(UPGRADE_TREE, UPGRADES, id, save, level)) { audio.sfx('warn'); return; }
+      Save.write();
+      audio.sfx('power');
+      ach.check(achievementStats(save, null));
+      Bad.say('upgrade', null, { chance: 0.5 });
+      openShop();
+    },
+    onToggle: () => { save.upgradesOn = !save.upgradesOn; Save.write(); openShop(); },
+    onBack: () => { refreshMenu(); show('scrMenu'); }
+  });
+  show('scrShop');
+}
+$('btnShop').onclick = () => { click(); openShop(); };
 $('btnAchv').onclick = () => { click(); kit.achievements({ ach, stats: achievementStats(save, null), onBack: () => show('scrMenu') }); show('scrAchv'); };
 $('btnSkipTut').onclick = () => { click(); endTutor(); resume(); };
 $('setTutorial').onclick = () => { click(); save.tutorialDone = !save.tutorialDone; Save.write(); refreshSettings(); };
@@ -1285,6 +1311,8 @@ $('btnRecord').onclick = () => {
   const m = Math.floor(save.seconds / 60);
   const best = (n) => (n ? n.toLocaleString('en-US') : '—');
   $('recordList').innerHTML = chips([
+    ['Level', `${levelFromXp(save.xp).level} · ${levelTitle(levelFromXp(save.xp).level)}`, true], ['XP', save.xp.toLocaleString('en-US')],
+    ['Credits', save.credits.toLocaleString('en-US')], ['Upgrade ranks', `${UPGRADES.reduce((a, u) => a + save['up_' + u.id], 0)} / ${UPGRADES.reduce((a, u) => a + u.max, 0)}`],
     ['Best · Easy', best(save.bestEasy)], ['Best · Medium', best(save.bestMedium)], ['Best · Hard', best(save.bestHard), true],
     ['Deepest sector', save.bestSector || '—'], ['Runs', save.runs], ['Time defragging', m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`],
     ['Rows cleared', save.lines], ['Full defrags', save.quads], ['Best combo', save.maxCombo], ['Close calls', save.closeCalls],
@@ -1330,7 +1358,7 @@ $('setReset').onclick = () => {
   click();
   if (performance.now() - resetArmed > 4000) { resetArmed = performance.now(); $('setReset').textContent = 'Sure? Press again'; return; }
   resetArmed = 0;
-  const keep = { vol: save.vol, fx: save.fx, moods: save.moods, talk: save.talk, ghost: save.ghost, touch: save.touch, difficulty: save.difficulty, tutorialDone: save.tutorialDone };
+  const keep = { vol: save.vol, fx: save.fx, moods: save.moods, talk: save.talk, ghost: save.ghost, touch: save.touch, difficulty: save.difficulty, tutorialDone: save.tutorialDone, upgradesOn: save.upgradesOn };
   Save.reset(); Object.assign(save, Save.data, keep); Save.data = save; Save.write();
   $('setReset').textContent = 'Erase what it keeps';
   refreshMenu();

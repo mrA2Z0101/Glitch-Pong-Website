@@ -135,6 +135,62 @@ export function createTutor(steps) {
   return api;
 }
 
+// ── LEVELS ──
+// Every run earns XP; levels follow a curve like Glitch Pong's, flatter, to 30.
+// xpToNext(L) is what level L takes to finish.
+export const LEVEL_MAX = 30;
+export const xpToNext = (level) => Math.round(250 * Math.pow(level, 1.25));
+export function levelFromXp(xp) {
+  let level = 1, left = Math.max(0, Math.floor(Number(xp) || 0));
+  while (level < LEVEL_MAX && left >= xpToNext(level)) { left -= xpToNext(level); level++; }
+  const need = level < LEVEL_MAX ? xpToNext(level) : 0;
+  return { level, into: left, need, progress: need ? left / need : 1 };
+}
+export const xpForLevel = (level) => { let t = 0; for (let l = 1; l < level; l++) t += xpToNext(l); return t; };
+
+// ── UPGRADES ──
+// Bought with credits a run earns (each game's own currency, kept in its own
+// save: arcade coins are never spent here). A game's `upgrades` are
+// [{ id, name, desc, cost, max, grow }], each rank costing cost × grow^rank;
+// its `tree` is [{ name, nodes: [id, ...] }]: a node needs the one above it
+// in its branch to have a rank, and the n-th node of a branch needs player
+// level TIER_LEVELS[n]. Ranks live in the save as flat `up_<id>` numbers so
+// the save export carries them.
+export const TIER_LEVELS = [1, 3, 6, 10];
+export const rankOf = (save, id) => Math.max(0, Math.floor(Number(save && save['up_' + id]) || 0));
+export function upgradeCost(u, rank) { return Math.round(u.cost * Math.pow(u.grow || 1.6, rank)); }
+export function upgradeState(tree, upgrades, id, save, level) {
+  const u = upgrades.find((x) => x.id === id);
+  const branch = tree.find((b) => b.nodes.includes(id));
+  const tier = branch ? branch.nodes.indexOf(id) : 0;
+  const parent = tier > 0 ? branch.nodes[tier - 1] : null;
+  const rank = rankOf(save, id), max = u.max || 1;
+  const cost = rank < max ? upgradeCost(u, rank) : 0;
+  const needLevel = TIER_LEVELS[Math.min(tier, TIER_LEVELS.length - 1)];
+  const credits = Math.floor(Number(save && save.credits) || 0);
+  let state;
+  if (rank >= max) state = 'max';
+  else if (parent && rankOf(save, parent) < 1) state = 'locked';
+  else if (level < needLevel) state = 'level';
+  else if (credits < cost) state = 'short';
+  else state = 'buy';
+  return { id, rank, max, cost, state, parent, needLevel, tier, short: Math.max(0, cost - credits) };
+}
+// Buys one rank if it can; changes `save` and returns true, or returns false.
+export function buyUpgrade(tree, upgrades, id, save, level) {
+  const st = upgradeState(tree, upgrades, id, save, level);
+  if (st.state !== 'buy') return false;
+  save.credits -= st.cost;
+  save['up_' + id] = st.rank + 1;
+  return true;
+}
+// Every rank a save holds, as { id: rank } (what a run is built with)
+export function ranksOf(upgrades, save) {
+  const out = {};
+  for (const u of upgrades) out[u.id] = Math.min(u.max || 1, rankOf(save, u.id));
+  return out;
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // THE PAGE — screens and pop-ups, in the cabinet's own style
 // ═══════════════════════════════════════════════════════════════════════════
@@ -170,11 +226,40 @@ body.portrait #kitTutor b{font-size:12px}
 .kit-ach.got{border-color:rgba(255,210,122,.6);box-shadow:inset 0 0 18px rgba(255,210,122,.08)}
 .kit-ach.got h3{color:var(--amber)}
 .kit-ach.secret:not(.got){opacity:.6}
+.kit-shop-head{display:flex;gap:22px;align-items:center;justify-content:center;flex-wrap:wrap;font:13px 'Share Tech Mono',monospace;color:var(--muted)}
+.kit-shop-head b{font:22px VT323,monospace;color:var(--text);margin-left:6px}
+.kit-shop-head .cr b{color:var(--amber)}
+.kit-lv{width:min(420px,80vw);height:6px;background:rgba(255,255,255,.08);margin:2px auto 0}
+.kit-lv i{display:block;height:100%;background:linear-gradient(90deg,var(--cyan),var(--pink))}
+.kit-tree{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;width:min(820px,94vw);max-height:54vh;overflow:auto;padding:2px}
+.kit-branch h4{font:700 11px Orbitron,monospace;letter-spacing:.2em;color:var(--cyan);margin:0 0 8px;text-align:center}
+.kit-node{border:1px solid var(--line-s);background:rgba(8,12,28,.75);padding:8px 10px;margin-bottom:8px;text-align:left;cursor:pointer;position:relative}
+.kit-node+.kit-node:before{content:'';position:absolute;left:50%;top:-9px;width:1px;height:8px;background:var(--line-s)}
+.kit-node h3{font:700 11px Orbitron,monospace;letter-spacing:.08em;color:var(--text);margin:0 0 3px}
+.kit-node p{font:13px/1.3 'Share Tech Mono',monospace;color:var(--muted);margin:0}
+.kit-node .ns{display:flex;justify-content:space-between;margin-top:6px;font:12px 'Share Tech Mono',monospace}
+.kit-node .pips{color:var(--amber);letter-spacing:2px}
+.kit-node .tag{color:var(--muted)}
+.kit-node.buy{border-color:rgba(255,210,122,.7);box-shadow:inset 0 0 16px rgba(255,210,122,.1)}
+.kit-node.buy .tag{color:var(--amber)}
+.kit-node.max{border-color:rgba(113,239,255,.55)}
+.kit-node.max .tag{color:var(--cyan)}
+.kit-node.locked,.kit-node.level{opacity:.5;cursor:default}
+.kit-node:focus-visible{outline:2px solid var(--amber)}
+body.portrait .kit-tree{grid-template-columns:1fr;max-height:60vh}
+body.portrait .kit-node h3{font-size:13px}
+body.portrait .kit-node p{font-size:16px}
+body.portrait:has(#scrShop.on) #nullLine{display:none}
+.kit-gain{display:flex;gap:16px;justify-content:center;flex-wrap:wrap;font:13px 'Share Tech Mono',monospace;color:var(--muted);margin:2px 0}
+.kit-gain b{color:var(--text);font-weight:400}
+.kit-gain .up{color:var(--amber);font:700 11px Orbitron,monospace;letter-spacing:.14em}
+body.portrait .kit-gain{font-size:18px}
+body.portrait .kit-gain .up{font-size:13px}
 body.portrait .kit-grid{grid-template-columns:1fr 1fr;max-height:62vh}
 body.portrait .kit-diff{width:min(520px,90vw)}
 body.portrait .kit-diff button small{font-size:17px}
 body.portrait:has(#scrDiff.on) #nullLine, body.portrait:has(#scrAchv.on) #nullLine{display:none}
-@media (max-width:700px){#kitToasts{top:6px;left:50%;right:auto;transform:translateX(-50%);width:min(340px,90vw)}.kit-toast{font-size:14px}}
+@media (max-width:700px){#kitToasts{top:6px;left:50%;right:auto;transform:translateX(-50%);width:min(340px,90vw)}.kit-toast{font-size:14px}.kit-toast:not(:last-child){display:none}}
 body.portrait .kit-ach h3{font-size:12px}
 body.portrait .kit-ach p{font-size:15px}
 `;
@@ -217,6 +302,14 @@ export function mountKit({ screens, stage, sfx = () => {} }) {
   achv.innerHTML = '<p class="eyebrow"></p><h2 class="st">ACHIEVEMENTS</h2><div class="kit-grid"></div><button class="small kit-back" type="button">Back</button>';
   screens.appendChild(achv);
 
+  const shopEl = document.createElement('div');
+  shopEl.id = 'scrShop';
+  shopEl.className = 'screen';
+  shopEl.innerHTML = '<p class="eyebrow">Bought with credits from your runs</p><h2 class="st">UPGRADES</h2>' +
+    '<div class="kit-shop-head"></div><div class="kit-lv"><i></i></div><div class="kit-tree"></div>' +
+    '<div class="row"><button class="small kit-toggle" type="button"></button><button class="small kit-back" type="button">Back</button></div>';
+  screens.appendChild(shopEl);
+
   let shownTutor = '';
   return {
     toast(title, text) {
@@ -251,6 +344,41 @@ export function mountKit({ screens, stage, sfx = () => {} }) {
       diff.querySelector('.kit-back').onclick = () => { sfx(); onBack(); };
       const cur = box.querySelector('.cur') || box.querySelector('button');
       try { cur.focus({ preventScroll: true }); } catch (e) {}
+    },
+    // fill the upgrade screen. `save` holds credits and ranks; onBuy(id) buys
+    // one rank (the game saves and refreshes); onToggle switches upgrades on
+    // or off for runs; `title` is the level's name.
+    shop({ tree, upgrades, save, level, title, enabled, onBuy, onToggle, onBack }) {
+      const lv = levelFromXp(save.xp);
+      shopEl.querySelector('.kit-shop-head').innerHTML =
+        `<span>LEVEL<b>${lv.level}</b></span><span>${esc(title || '')}</span><span class="cr">CREDITS<b>${Math.floor(save.credits).toLocaleString('en-US')}</b></span>`;
+      shopEl.querySelector('.kit-lv i').style.width = Math.round(lv.progress * 100) + '%';
+      shopEl.querySelector('.kit-tree').innerHTML = tree.map((b) => `<div class="kit-branch"><h4>${esc(b.name)}</h4>` + b.nodes.map((id) => {
+        const u = upgrades.find((x) => x.id === id);
+        const st = upgradeState(tree, upgrades, id, save, level);
+        const pips = Array.from({ length: st.max }, (_, i) => (i < st.rank ? '■' : '□')).join('');
+        const tag = st.state === 'max' ? (st.max > 1 ? 'MAX' : 'OWNED')
+          : st.state === 'locked' ? 'NEEDS ' + esc(upgrades.find((x) => x.id === st.parent).name)
+          : st.state === 'level' ? `LEVEL ${st.needLevel}`
+          : st.state === 'buy' ? `BUY ${st.cost.toLocaleString('en-US')} CR`
+          : `${st.cost.toLocaleString('en-US')} CR`;
+        return `<div class="kit-node ${st.state}" data-id="${id}" tabindex="0" role="button"><h3>${esc(u.name)}</h3><p>${esc(u.desc)}</p><div class="ns"><span class="pips">${pips}</span><span class="tag">${tag}</span></div></div>`;
+      }).join('') + '</div>').join('');
+      shopEl.querySelectorAll('.kit-node').forEach((n) => {
+        const go = () => onBuy(n.dataset.id);
+        n.onclick = go;
+        n.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
+      });
+      const tog = shopEl.querySelector('.kit-toggle');
+      tog.textContent = 'Upgrades in runs: ' + (enabled ? 'On' : 'Off');
+      tog.onclick = () => { sfx(); onToggle(); };
+      shopEl.querySelector('.kit-back').onclick = () => { sfx(); onBack(); };
+    },
+    // what a finished run earned, for the game-over screen
+    gainHtml({ xp, credits, before, after, titleOf }) {
+      const a = levelFromXp(before), b = levelFromXp(after);
+      const up = b.level > a.level ? `<span class="up">LEVEL UP · ${b.level}${titleOf ? ' · ' + esc(titleOf(b.level)) : ''}</span>` : `<span>LEVEL <b>${b.level}</b> · ${Math.round(b.progress * 100)}%</span>`;
+      return `<div class="kit-gain"><span>+<b>${xp.toLocaleString('en-US')}</b> XP</span><span>+<b>${credits.toLocaleString('en-US')}</b> CR</span>${up}</div>`;
     },
     // fill the achievements screen from ach.all(stats)
     achievements({ ach, stats, onBack }) {

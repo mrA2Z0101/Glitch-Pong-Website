@@ -9,9 +9,9 @@
 import {
   TUNE, W, H, DIRS, CHASERS, WALL, DOOR, PAD_SIDES, mazeSpec,
   createRun, step, botInput, continueRun, heatMultiplier, pos, xy, idx, runRecap, recordRun,
-  ACHIEVEMENTS, achievementStats, recordRestore
+  ACHIEVEMENTS, achievementStats, recordRestore, UPGRADES, UPGRADE_TREE, runReward, levelTitle
 } from './rules.js';
-import { createAchievements, createTutor, mountKit, achievementStore, difficultyOf } from '../../glitchcade-kit.js?v=kit-1';
+import { createAchievements, createTutor, mountKit, achievementStore, difficultyOf, levelFromXp, ranksOf, buyUpgrade } from '../../glitchcade-kit.js?v=kit-2';
 import { STATIC_LINES, BALL_LINES, EXIT_FLICKER, AWAY_TITLE, pick } from './voice.js';
 import { Wallet, Save, Cabinet, Look, otherCabinets } from './wallet.js';
 import { createAudio } from './audio.js';
@@ -334,6 +334,13 @@ function onEvent(s, e, live) {
       break;
     }
     case 'respawn': fx.trail = []; if (live) ballSay('respawn', 0.7); break;
+    case 'backupSignal':
+      snd('loyal');
+      burst(x, y, C.cyan, 20, 220);
+      float(x, y - 16, 'BACKUP SIGNAL', C.cyan, 22);
+      fx.shake = 0.3;
+      if (live) Static.say('backupSignal', null, { force: true });
+      break;
     case 'loyal':
       snd('loyal');
       burst(x, y, C.text, 20, 220);
@@ -431,7 +438,7 @@ function release() { input.dash = false; }
 function startRun(opts = {}) {
   audio.init();
   save.runs++; Save.write();
-  run = createRun(Object.assign({ moods: save.moods, difficulty: save.difficulty }, opts));
+  run = createRun(Object.assign({ moods: save.moods, difficulty: save.difficulty, upgrades: save.upgradesOn ? ranksOf(UPGRADES, save) : {} }, opts));
   view = run; fx = newFx(); acc = 0; noSignalThisRun = false; wallSaid = false; input.dir = -1; release();
   mode = 'play';
   // the guided first run: once, from maze 1, on Easy or Medium
@@ -483,7 +490,13 @@ function endRun() {
   const s = run;
   mode = 'over';
   const fresh = recordRun(save, s);
+  // what the run earned toward levels and upgrades
+  const reward = runReward(s), xpBefore = save.xp;
+  save.xp += reward.xp;
+  save.credits += reward.credits;
   Save.write();
+  const lvBefore = levelFromXp(xpBefore).level, lvNow = levelFromXp(save.xp).level;
+  $('oGain').innerHTML = kit.gainHtml({ xp: reward.xp, credits: reward.credits, before: xpBefore, after: save.xp, titleOf: levelTitle });
   endTutorView();
   ach.check(achievementStats(save, null));
   const r = runRecap(s);
@@ -496,7 +509,8 @@ function endRun() {
   $('oStats').innerHTML = chips([['Mazes', r.mazes], ['Static caught', r.catches], ['Eyes survived', r.eyes], ['Close calls', r.closeCalls], ['Time', clockOf(r.time)], ['Coins', '◎ ' + r.coins, true]]);
   $('oCause').innerHTML = r.cause && s.balls <= 0 ? `LAST BALL: <b>${r.cause}</b>` : '';
   show('scrOver');
-  Static.say(fresh.best && r.score > 0 ? 'newBest' : 'gameOver', null, { force: true });
+  if (lvNow > lvBefore) { audio.sfx('extra'); Static.say('levelUp', { level: lvNow, title: levelTitle(lvNow) }, { force: true }); }
+  else Static.say(fresh.best && r.score > 0 ? 'newBest' : 'gameOver', null, { force: true });
   ballSay('gameOver');
   refreshMenu();
 }
@@ -638,13 +652,13 @@ function hud() {
   if (fx.jam > 0 && mine) signal = signal.replace(/\d/g, () => NOISE[Math.floor(Math.random() * NOISE.length)]);
   set('vBits', signal);
   $('hBits').classList.toggle('stolen', fx.jam > 0 && mine);
-  set('vBalls', '●'.repeat(Math.max(0, s.balls)) + '○'.repeat(Math.max(0, (s.diff ? s.diff.balls : TUNE.BALLS) - s.balls)));
+  set('vBalls', '●'.repeat(Math.max(0, s.balls)) + '○'.repeat(Math.max(0, (s.startBalls || TUNE.BALLS) - s.balls)));
   // it relabels the counter for a moment when it takes one
   set('lBalls', fx.ours > 0 && mine ? 'Ours +1' : 'Balls');
   $('hLives').classList.toggle('mine', fx.ours > 0 && mine);
   const heat = Math.round(s.heat);
   if (cache.heat !== heat) { cache.heat = heat; $('heatFill').style.width = heat + '%'; $('heatLab').classList.toggle('hot', heat >= TUNE.CRITICAL); }
-  const dash = Math.round(100 * (1 - s.dashCool / TUNE.DASH_COOL));
+  const dash = Math.round(100 * (1 - s.dashCool / (s.dashCoolT || TUNE.DASH_COOL)));
   if (cache.dash !== dash) {
     cache.dash = dash;
     $('bitsFill').style.width = dash + '%';
@@ -665,6 +679,7 @@ function hud() {
 function refreshCoins() { set('vCoins', String(Wallet.get().coins)); set('mCoins', String(Wallet.get().coins)); }
 function refreshMenu() {
   set('mBest', save.best.toLocaleString('en-US'));
+  set('mLevel', String(levelFromXp(save.xp).level));
   set('mSector', save.restored ? `RESTORED x${save.restored}` : save.bestMaze ? 'MAZE ' + pad2(save.bestMaze) : '—');
   refreshCoins();
 }
@@ -1288,6 +1303,24 @@ function click() { audio.init(); audio.sfx('click'); }
 
 $('btnPlay').onclick = () => { click(); pickDifficulty(); };
 $('btnRetry').onclick = () => { click(); audio.bend(1, 18000); startRun({ difficulty: run ? run.difficulty : save.difficulty }); };
+function openShop() {
+  const level = levelFromXp(save.xp).level;
+  kit.shop({
+    tree: UPGRADE_TREE, upgrades: UPGRADES, save, level, title: levelTitle(level), enabled: save.upgradesOn,
+    onBuy: (id) => {
+      if (!buyUpgrade(UPGRADE_TREE, UPGRADES, id, save, level)) { audio.sfx('warn'); return; }
+      Save.write();
+      audio.sfx('extra');
+      ach.check(achievementStats(save, null));
+      Static.say('upgrade', null, { chance: 0.5 });
+      openShop();
+    },
+    onToggle: () => { save.upgradesOn = !save.upgradesOn; Save.write(); openShop(); },
+    onBack: () => { refreshMenu(); show('scrMenu'); }
+  });
+  show('scrShop');
+}
+$('btnShop').onclick = () => { click(); openShop(); };
 $('btnAchv').onclick = () => { click(); kit.achievements({ ach, stats: achievementStats(save, null), onBack: () => show('scrMenu') }); show('scrAchv'); };
 $('btnSkipTut').onclick = () => { click(); endTutor(); resume(); };
 $('setTutorial').onclick = () => { click(); save.tutorialDone = !save.tutorialDone; Save.write(); refreshSettings(); };
@@ -1306,7 +1339,10 @@ $('btnRecord').onclick = () => {
   click();
   const m = Math.floor(save.seconds / 60);
   const best = (n) => (n ? n.toLocaleString('en-US') : '—');
+  const lv = levelFromXp(save.xp).level;
   $('recordList').innerHTML = chips([
+    ['Level', `${lv} · ${levelTitle(lv)}`, true], ['XP', save.xp.toLocaleString('en-US')],
+    ['Credits', save.credits.toLocaleString('en-US')], ['Upgrade ranks', `${UPGRADES.reduce((a, u) => a + save['up_' + u.id], 0)} / ${UPGRADES.reduce((a, u) => a + u.max, 0)}`],
     ['Best · Easy', best(save.bestEasy)], ['Best · Medium', best(save.bestMedium)], ['Best · Hard', best(save.bestHard), true],
     ['Deepest maze', save.bestMaze || '—'], ['Runs', save.runs], ['Time on air', m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`],
     ['Packets', save.packets.toLocaleString('en-US')], ['Longest rally', save.bestChain], ['Close calls', save.closeCalls], ['Dashes', save.dashes],
@@ -1352,7 +1388,7 @@ $('setReset').onclick = () => {
   if (performance.now() - resetArmed > 4000) { resetArmed = performance.now(); $('setReset').textContent = 'Sure? Press again'; return; }
   resetArmed = 0;
   // settings stay, and so do the achievements: they paid coins, and earning them again would pay again
-  const keep = { vol: save.vol, fx: save.fx, moods: save.moods, talk: save.talk, pad: save.pad, difficulty: save.difficulty, tutorialDone: save.tutorialDone };
+  const keep = { vol: save.vol, fx: save.fx, moods: save.moods, talk: save.talk, pad: save.pad, difficulty: save.difficulty, tutorialDone: save.tutorialDone, upgradesOn: save.upgradesOn };
   Save.reset(); Object.assign(save, Save.data, keep); Save.data = save; Save.write();
   $('setReset').textContent = 'Erase what it keeps';
   refreshMenu();
