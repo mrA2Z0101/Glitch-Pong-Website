@@ -7,8 +7,10 @@
 // rules, so what the tests measure is what you play.
 // ═══════════════════════════════════════════════════════════════════════════
 import {
-  TUNE, TAU, createRun, step, botInput, heatMultiplier, gapRadius, lagTarget, shiftLands, runRecap, recordRun
+  TUNE, TAU, createRun, step, botInput, heatMultiplier, gapRadius, lagTarget, shiftLands, runRecap, recordRun,
+  ACHIEVEMENTS, achievementStats
 } from './rules.js';
+import { createAchievements, createTutor, mountKit, achievementStore, difficultyOf } from '../../glitchcade-kit.js?v=kit-1';
 import { NULL_LINES, BALL_LINES, EXIT_FLICKER, AWAY_TITLE, pick } from './voice.js';
 import { Wallet, Save, Cabinet, Look, otherCabinets } from './wallet.js';
 import { createAudio } from './audio.js';
@@ -32,6 +34,70 @@ const audio = createAudio();
 const save = Save.data;
 if (Save.fresh && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) save.fx = false;
 const fxFull = () => save.fx;
+
+// ── difficulty, achievements and the guided first run (glitchcade-kit.js) ──
+const kit = mountKit({ screens: stage, stage, sfx: () => { audio.init(); audio.sfx('click'); } });
+const ach = createAchievements('nexus', ACHIEVEMENTS, {
+  store: achievementStore,
+  // an unlock pays into the wallet, and counts as coins this cabinet paid
+  pay: (n) => { if (n > 0) { Wallet.award(n); save.coins += n; Save.write(); } }
+});
+ach.onUnlock((a) => {
+  kit.achievementToast(a, ach.coinsFor(a));
+  audio.sfx('power');
+  Null.say('achievement', { ach: a.name }, { chance: 0.6 });
+});
+let achT = 0;
+function checkAchievements() {
+  if (!run || view !== run) return;
+  ach.check(achievementStats(save, mode === 'over' ? null : run));
+}
+// The lesson: one step at a time, each up until it has been done. `lesson`
+// is what it counts while it runs.
+const TUTOR_STEPS = [
+  { id: 'turn', text: 'Turn the ball with ← → (or A D). Hold a key to keep turning.', touch: '◀ ▶ turn the ball. Hold one to keep turning.',
+    done: (e) => e.turnT >= 0.7 },
+  { id: 'thrust', text: '↑ (or W) thrusts the way the ball is facing. Let go and it keeps drifting.',
+    touch: '▲ thrusts the way the ball faces. Let go and it keeps drifting.', done: (e) => e.thrustT >= 0.9 },
+  { id: 'fire', text: 'SPACE fires. Shoot the debris: a big piece breaks in two, and the halves break again.',
+    touch: '● fires. A big piece breaks in two, and the halves break again.', done: (e) => e.breaks >= 3 },
+  { id: 'hole', text: 'The hole in the middle is NULL. It pulls on you all the time. Past its glowing edge, the ball is gone.',
+    touch: 'The hole is NULL. It pulls on you. Past its glowing edge, the ball is gone.',
+    when: (e) => e.shots >= 1, done: (e, shown) => shown >= 7 },
+  { id: 'touch', text: 'Touch a piece of debris and the ball is gone too. Turn, thrust and shoot your way round it.',
+    touch: 'Touch a piece of debris and the ball is gone too. Steer round it.',
+    when: (e) => e.breaks >= 3, done: (e, shown) => shown >= 6 },
+  { id: 'bands', text: 'A kill is worth x2 inside the first dotted ring and x3 inside the second. Closer to the hole pays more.',
+    touch: 'A kill is worth x2 inside the first dotted ring, x3 inside the second.',
+    when: (e) => e.breaks >= 4, done: (e, shown) => (e.deep >= 1 && shown >= 3) || shown >= 9 },
+  { id: 'wrap', text: 'Fly off the edge of the screen and you come back on the far side. So does the debris.',
+    touch: 'Off the edge of the screen, back on the far side. The debris too.',
+    when: (e) => e.breaks >= 6 || e.wraps >= 1, done: (e, shown) => shown >= 6 },
+  { id: 'heat', text: 'HEAT, the bar at the bottom, multiplies your score up to x3. It also widens the hole and brings more debris.',
+    touch: 'HEAT, the bar at the bottom, multiplies your score up to x3, and widens the hole.',
+    when: (e) => e.heat >= 12, done: (e, shown) => shown >= 8 },
+  { id: 'warn', text: 'Rings closing on the hole: it is about to breathe in and pull much harder. Thrust away from the middle.',
+    touch: 'Rings closing on the hole: it is about to pull much harder. Thrust away from it.',
+    when: (e) => e.warned, done: (e, shown) => shown >= 6 },
+  { id: 'rules', text: 'Each sector after this one has a rule: a glitch that warns before it strikes. Watch for the flicker.',
+    touch: 'Each sector after this has a rule: a glitch that warns before it strikes.',
+    when: (e) => e.progress >= 0.45, done: (e, shown) => shown >= 7 },
+  { id: 'eye', text: 'Every fifth sector THE EYE looks out of the hole. Thread the gap in its gaze, and shoot it while it is open.',
+    touch: 'Every fifth sector THE EYE looks out. Thread the gap in its gaze; shoot it while open.',
+    when: (e) => e.progress >= 0.6, done: (e, shown) => shown >= 8 },
+  { id: 'play', text: 'Break enough pieces and the sector is salvaged. NULL is watching.', filler: true, done: () => false }
+];
+let tutor = null;
+const lesson = { turnT: 0, thrustT: 0, shots: 0, breaks: 0, deep: 0, wraps: 0, heat: 0, progress: 0, warned: false };
+function endTutor() {
+  if (!tutor) return;
+  tutor = null;
+  save.tutorialDone = true;
+  Save.write();
+  kit.tutor(null);
+  document.body.classList.remove('tutoring');
+}
+function endTutorView() { tutor = null; kit.tutor(null); document.body.classList.remove('tutoring'); }
 
 // ── colours (the Glitch Pong set) ──
 const C = { cyan: '#71efff', pink: '#ff58d9', purple: '#9a5dff', amber: '#ffd27a', red: '#ff4d6d', text: '#eef7ff', void: '#03040a' };
@@ -124,7 +190,8 @@ function context(extra) {
     best: save.best, coins: w.coins, hour: new Date().getHours(),
     input: input.kind, cabinet: Cabinet.active,
     sector: s ? s.sector : 1, quota: s ? s.quota : 0, score: s ? Math.floor(s.score) : 0,
-    balls: s ? s.balls : 0, chain: s ? s.chain : 0, away: 0
+    balls: s ? s.balls : 0, chain: s ? s.chain : 0, away: 0,
+    startBalls: s ? s.diff.balls : TUNE.BALLS, tutoring: !!tutor
   }, otherCabinets(), extra);
 }
 
@@ -207,9 +274,10 @@ function onEvent(s, e, live) {
       break;
     }
     case 'go': if (live) audio.countdown('GO'); break;
-    case 'shot': snd('shot'); break;
+    case 'shot': snd('shot'); if (live) lesson.shots++; break;
     case 'break': {
       snd('break', e.size, e.chain);
+      if (live) { lesson.breaks++; if (e.band >= 2) lesson.deep++; }
       burst(x, y, e.glyph ? C.red : e.size === 1 ? C.cyan : C.text, e.size === 3 ? 18 : e.size === 2 ? 12 : 8, 80 + e.size * 40, 0.45);
       float(x, y - 10, '+' + e.pts, e.band === 3 ? C.pink : e.band === 2 ? C.cyan : C.text, e.band === 3 ? 22 : 17);
       fx.panic = 0.4;
@@ -261,6 +329,7 @@ function onEvent(s, e, live) {
     case 'wrap':
       // off one side, back on the other: the trail must not be drawn across the screen
       fx.trail = [];
+      if (live) lesson.wraps++;
       if (live && e.first) { Null.say('wrap', null, { chance: 0.7 }); ballSay('wrap', 0.5); }
       break;
     case 'idle': if (live) Null.say('idle'); break;
@@ -276,6 +345,7 @@ function onEvent(s, e, live) {
       break;
     case 'surgeWarn':
       snd('warn');
+      if (live) lesson.warned = true;
       if (live) Null.say('surgeWarn', null, { chance: 0.5 });
       break;
     case 'surge': snd('surge'); fx.shake = 0.25; break;
@@ -316,6 +386,7 @@ function onEvent(s, e, live) {
       break;
     case 'sectorClear':
       snd('clear');
+      if (live && e.sector === 1) endTutor();
       banner(`SECTOR ${String(e.sector).padStart(2, '0')} SALVAGED`, `+${e.coins} ◎ COINS`, `CLEAR BONUS +${e.bonus}`, TUNE.CLEAR);
       if (!live) break;
       Wallet.award(e.coins);
@@ -371,11 +442,30 @@ function show(id) {
 function startRun(opts = {}) {
   audio.init();
   save.runs++; Save.write();
-  run = createRun(Object.assign({ moods: save.moods }, opts));
+  run = createRun(Object.assign({ moods: save.moods, difficulty: save.difficulty }, opts));
   view = run; fx = newFx(); acc = 0; crashedThisRun = false; release();
   mode = 'play';
+  // the guided first run: once, from sector 1, on Easy or Medium
+  endTutorView();
+  if (!save.tutorialDone && run.sector === 1 && run.difficulty !== 'hard') {
+    tutor = createTutor(TUTOR_STEPS);
+    Object.keys(lesson).forEach((k) => { lesson[k] = typeof lesson[k] === 'boolean' ? false : 0; });
+    document.body.classList.add('tutoring');
+  }
   show(null);
   handle(run, true);
+  if (run.difficulty === 'easy') Null.say('diffEasy', null, { chance: 0.7 });
+  else if (run.difficulty === 'hard') Null.say('diffHard', null, { chance: 0.7 });
+}
+// Play: choose how hard first
+function pickDifficulty() {
+  kit.difficulty({
+    current: save.difficulty,
+    bests: { easy: save.bestEasy, medium: save.bestMedium, hard: save.bestHard },
+    onPick: (id) => { save.difficulty = id; Save.write(); startRun({ difficulty: id }); },
+    onBack: () => show('scrMenu')
+  });
+  show('scrDiff');
 }
 
 function endRun() {
@@ -383,12 +473,14 @@ function endRun() {
   mode = 'over';
   const fresh = recordRun(save, s);
   Save.write();
+  endTutorView();
+  ach.check(achievementStats(save, null));
   const r = runRecap(s);
   Cabinet.report('run', { score: r.score, sector: r.sector });
   audio.sfx('over');
   audio.bend(0.85, 900);
-  $('oEyebrow').textContent = `Sector ${String(r.sector).padStart(2, '0')} // ${s.rule.name}`;
-  $('oTitle').textContent = fresh.best && r.score > 0 ? 'NEW HIGH SCORE' : 'GAME OVER';
+  $('oEyebrow').textContent = `Sector ${String(r.sector).padStart(2, '0')} // ${s.rule.name} // ${difficultyOf(s.difficulty).name}`;
+  $('oTitle').textContent = fresh.best && r.score > 0 ? 'NEW HIGH SCORE' : fresh.bestHere && r.score > 0 ? `BEST ON ${difficultyOf(s.difficulty).name}` : 'GAME OVER';
   $('oScore').textContent = r.score.toLocaleString('en-US');
   const chips = [
     ['Sectors', r.sectors], ['Pieces broken', r.broken], ['Best rally', r.bestChain], ['Close calls', r.grazes], ['Time', `${Math.floor(r.time / 60)}:${String(r.time % 60).padStart(2, '0')}`],
@@ -417,7 +509,8 @@ function pause(auto = false) {
   if (mode !== 'play' || crash.t > 0) return;
   mode = 'pause'; release();
   pausedAt = performance.now(); pauseNagged = false; autoPaused = auto;
-  $('pSector').textContent = String(run.sector).padStart(2, '0');
+  $('pSector').textContent = `${String(run.sector).padStart(2, '0')} · ${difficultyOf(run.difficulty).name}`;
+  $('btnSkipTut').style.display = tutor ? '' : 'none';
   audio.bend(1, 900);
   show('scrPause');
   if (!auto) Null.say('pause', null, { force: true });
@@ -449,6 +542,19 @@ function update(dt) {
       // the 3-2-1 before a sector
       const n = run.phase === 'intro' && run.phaseT <= 2.4 ? Math.ceil(run.phaseT / 0.8) : 0;
       if (n !== fx.count) { fx.count = n; if (n > 0) audio.countdown(String(n)); }
+      if (tutor) {
+        if (run.phase === 'play') {
+          if (input.left || input.right) lesson.turnT += dt;
+          if (input.thrust) lesson.thrustT += dt;
+        }
+        lesson.heat = run.heat;
+        lesson.progress = run.quota ? run.bits / run.quota : 0;
+        const st = run.phase === 'play' ? tutor.tick(dt, lesson) : null;
+        if (tutor.finished) endTutor();
+        else kit.tutor(st, tutor.progress(), input.kind === 'touch');
+      }
+      achT += dt;
+      if (achT > 0.5) { achT = 0; checkAchievements(); }
       const key = run.freeze > 0 ? 'f' : run.surge.state === 'on' ? 's' : run.critical ? 'c' : '';
       if (key !== bent) { bent = key; audio.bend(key === 'f' ? 0.6 : key === 's' ? 0.86 : key === 'c' ? 1.05 : 1, key === 'f' ? 1400 : key === 's' ? 2600 : 18000); }
     }
@@ -465,7 +571,9 @@ function update(dt) {
     menuT += dt;
     if (menuSaid === 1 && menuT > 14) { menuSaid = 2; Null.say('attract'); }
     else if (menuSaid === 2 && menuT > 50) { menuSaid = 3; Null.say('idleMenu'); }
-  } else if (mode === 'pause' && !pauseNagged && performance.now() - pausedAt > 25000) {
+  }
+  if (mode !== 'play' || crash.t > 0) kit.tutor(null);
+  if (mode === 'pause' && !pauseNagged && performance.now() - pausedAt > 25000) {
     pauseNagged = true;
     Null.say('pauseLong');
   }
@@ -525,7 +633,7 @@ function hud() {
   set('vSector', String(s.sector).padStart(2, '0'));
   set('vRule', s.rule.name);
   set('vBits', s.eye ? `EYE ${Math.max(0, s.eye.hp)}/${s.eye.maxHp}` : `${Math.min(s.bits, s.quota)}/${s.quota}`);
-  set('vBalls', '●'.repeat(Math.max(0, s.balls)) + '○'.repeat(Math.max(0, TUNE.BALLS - s.balls)));
+  set('vBalls', '●'.repeat(Math.max(0, s.balls)) + '○'.repeat(Math.max(0, s.diff.balls - s.balls)));
   // it relabels the counter for a moment when it takes one
   set('lBalls', fx.mine > 0 && view === run ? 'Mine +1' : 'Balls');
   $('hLives').classList.toggle('mine', fx.mine > 0 && view === run);
@@ -1130,6 +1238,7 @@ function refreshSettings() {
   $('setMoods').textContent = 'Ball moods: ' + (save.moods ? 'On' : 'Off');
   $('setTalk').textContent = 'NULL: ' + (save.talk ? 'Talks' : 'Silent');
   $('setTalk').classList.toggle('ghostc', !save.talk);
+  $('setTutorial').textContent = 'Tutorial: ' + (save.tutorialDone ? 'Done' : 'On next run');
   $('setSaver').textContent = 'Battery saver: ' + (Power.state === 'on' ? 'On' : Power.state === 'auto' ? 'Auto · low battery' : 'Off');
   $('setSaver').classList.toggle('ghostc', Power.saving);
   const skins = Look.available;
@@ -1142,18 +1251,27 @@ function refreshSettings() {
 }
 function click() { audio.init(); audio.sfx('click'); }
 
-$('btnPlay').onclick = () => { click(); startRun(); };
-$('btnRetry').onclick = () => { click(); audio.bend(1, 18000); startRun(); };
+$('btnPlay').onclick = () => { click(); pickDifficulty(); };
+$('btnRetry').onclick = () => { click(); audio.bend(1, 18000); startRun({ difficulty: run ? run.difficulty : save.difficulty }); };
+$('btnAchv').onclick = () => { click(); kit.achievements({ ach, stats: achievementStats(save, null), onBack: () => show('scrMenu') }); show('scrAchv'); };
+$('btnSkipTut').onclick = () => { click(); endTutor(); resume(); };
+$('setTutorial').onclick = () => { click(); save.tutorialDone = !save.tutorialDone; Save.write(); refreshSettings(); };
 $('btnOverMenu').onclick = () => { click(); toMenu(); };
 $('btnHow').onclick = () => { click(); show('scrHow'); };
 $('btnRecord').onclick = () => {
   click();
   const m = Math.floor(save.seconds / 60);
+  const best = (n) => (n ? n.toLocaleString('en-US') : '—');
   const rows = [
-    ['Runs', save.runs], ['Balls lost', save.ballsLost], ['Past the horizon', save.ballsEaten], ['Sectors salvaged', save.sectors],
-    ['Eyes shut', save.eyes], ['Best rally', save.bestChain], ['Coins paid', '◎ ' + save.coins], ['Time in orbit', m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`]
+    ['Best · Easy', best(save.bestEasy)], ['Best · Medium', best(save.bestMedium)], ['Best · Hard', best(save.bestHard), true],
+    ['Deepest sector', save.bestSector || '—'], ['Runs', save.runs], ['Time in orbit', m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`],
+    ['Pieces broken', save.broken], ['Best rally', save.bestChain], ['Close calls', save.grazes], ['Kills at x3', save.deepKills],
+    ['Critical heat', save.criticals], ['Power-ups', save.powers], ['Digits taken back', save.stolen], ['Edges crossed', save.wraps],
+    ['Sectors salvaged', save.sectors], ['Eyes shut', save.eyes], ['Eyes shut on Hard', save.hardEyes], ['Refusals', save.loyal],
+    ['Balls lost', save.ballsLost], ['Past the horizon', save.ballsEaten],
+    ['Achievements', `${ach.count()} / ${ach.total()}`, true], ['Coins paid', '◎ ' + save.coins, true]
   ];
-  $('recordList').innerHTML = rows.map(([k, v]) => `<div class="sc"><i>${k}</i><b>${v}</b></div>`).join('');
+  $('recordList').innerHTML = rows.map(([k, v, hl]) => `<div class="sc${hl ? ' hl' : ''}"><i>${k}</i><b>${v}</b></div>`).join('');
   $('recordNote').innerHTML = save.ballsEaten
     ? `<b>${save.ballsEaten}</b> OF THOSE BALLS WENT PAST THE HORIZON. IT SAYS THEY ARE FINE.`
     : 'NOTHING OF YOURS IS PAST THE HORIZON YET. IT IS PATIENT.';
@@ -1190,7 +1308,8 @@ $('setReset').onclick = () => {
   click();
   if (performance.now() - resetArmed > 4000) { resetArmed = performance.now(); $('setReset').textContent = 'Sure? Press again'; return; }
   resetArmed = 0;
-  const keep = { vol: save.vol, fx: save.fx, moods: save.moods, talk: save.talk };
+  // achievements are kept: they paid coins, and earning them again would pay again
+  const keep = { vol: save.vol, fx: save.fx, moods: save.moods, talk: save.talk, difficulty: save.difficulty, tutorialDone: save.tutorialDone };
   Save.reset(); Object.assign(save, Save.data, keep); Save.data = save; Save.write();
   $('setReset').textContent = 'Erase what it keeps';
   refreshMenu();
@@ -1325,5 +1444,6 @@ requestAnimationFrame(frame);
 window.Nexus = {
   get run() { return run; }, get mode() { return mode; }, get view() { return view; }, get fx() { return fx; },
   get bloomOff() { return bloomOff; }, set bloomOff(v) { bloomOff = !!v; slowT = 0; },
-  Null, save, startRun, endRun, pause, resume, toMenu, startCrash, input
+  Null, save, startRun, endRun, pause, resume, toMenu, startCrash, input, ach, kit,
+  get tutor() { return tutor; }, tutorSteps: TUTOR_STEPS
 };

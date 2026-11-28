@@ -8,8 +8,10 @@
 // ═══════════════════════════════════════════════════════════════════════════
 import {
   TUNE, COLS, HIDDEN, COLORS, CODE, SHAPES, TOUCH_MODES, sectorSpec, linesFor,
-  createRun, step, botInput, continueRun, heatMultiplier, pieceCells, ghostY, runRecap, recordRun, kindOfCode
+  createRun, step, botInput, continueRun, heatMultiplier, pieceCells, ghostY, runRecap, recordRun, kindOfCode,
+  ACHIEVEMENTS, achievementStats, recordRestore, bestKey
 } from './rules.js';
+import { createAchievements, createTutor, mountKit, achievementStore, difficultyOf } from '../../glitchcade-kit.js?v=kit-1';
 import { BAD_LINES, BALL_LINES, EXIT_FLICKER, AWAY_TITLE, pick } from './voice.js';
 import { Wallet, Save, Cabinet, Look, otherCabinets } from './wallet.js';
 import { createAudio } from './audio.js';
@@ -33,6 +35,56 @@ const audio = createAudio();
 const save = Save.data;
 if (Save.fresh && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) save.fx = false;
 const fxFull = () => save.fx;
+
+// ── difficulty, achievements and the guided first run (glitchcade-kit.js) ──
+const kit = mountKit({ screens: stage, stage, sfx: () => { audio.init(); audio.sfx('click'); } });
+const ach = createAchievements('defrag', ACHIEVEMENTS, {
+  store: achievementStore,
+  // an unlock pays into the wallet, and counts as coins this cabinet paid
+  pay: (n) => { if (n > 0) { Wallet.award(n); save.coins += n; Save.write(); } }
+});
+ach.onUnlock((a) => {
+  kit.achievementToast(a, ach.coinsFor(a));
+  audio.sfx('extra');
+  Bad.say('achievement', { ach: a.name }, { chance: 0.6 });
+});
+let achT = 0;
+function checkAchievements() {
+  if (!run || view !== run) return;
+  ach.check(achievementStats(save, mode === 'over' ? null : run));
+}
+// The lesson: one step at a time, each up until it has been done. `lesson`
+// is what it counts while it runs.
+const TUTOR_STEPS = [
+  { id: 'move', text: 'Move the piece with ← → (or A D). Hold a key to keep it moving.', touch: '◀ ▶ move the piece. Hold one to keep it moving.',
+    done: (e) => e.moves >= 3 },
+  { id: 'turn', text: 'Turn it with ↑ (or X). Z turns it the other way.', touch: '⟳ turns the piece.', done: (e) => e.turns >= 2 },
+  { id: 'drop', text: 'SPACE drops it straight down onto the dotted outline: where it will land. Hold ↓ to drop it faster.',
+    touch: 'DROP sends it straight down onto the dotted outline. Hold SOFT to drop it faster.', done: (e) => e.drops >= 2 || e.locks >= 4 },
+  { id: 'clear', text: 'Fill a row from wall to wall and it clears. Clear 9 rows to finish the sector.', when: (e) => e.drops >= 2 || e.locks >= 4,
+    done: (e, shown) => e.lines >= 1 && shown >= 2 },
+  { id: 'hold', text: 'C puts the falling piece in HOLD for later, and brings it back when you press it again. Once per piece.',
+    touch: 'HOLD puts the falling piece aside for later. Press it again to bring it back. Once per piece.',
+    when: (e) => e.lines >= 1, done: (e, shown) => e.holds >= 1 || shown >= 10 },
+  { id: 'step', text: 'SHIFT is the glitch step: one or two columns sideways, through anything in the way. Then 8 seconds to charge.',
+    touch: 'STEP is the glitch step: one or two columns sideways, through anything in the way. Then 8 seconds to charge.',
+    when: (e) => e.lines >= 1, done: (e, shown) => e.steps >= 1 || shown >= 10 },
+  { id: 'heat', text: 'Clearing rows builds HEAT, the bar at the bottom. It multiplies your score, and past 25% the drive starts to glitch.',
+    when: (e) => e.heat >= 8, done: (e, shown) => shown >= 8 },
+  { id: 'glitch', text: 'A glitch is coming. Every glitch is shown first, where it will happen. Keep your piece out of its way.',
+    when: (e) => e.warned, done: (e, shown) => shown >= 6 },
+  { id: 'play', text: 'Clear the sector. BAD SECTOR is watching.', filler: true, done: () => false }
+];
+let tutor = null;
+const lesson = { moves: 0, turns: 0, drops: 0, locks: 0, lines: 0, holds: 0, steps: 0, heat: 0, warned: false };
+function endTutor() {
+  if (!tutor) return;
+  tutor = null;
+  save.tutorialDone = true;
+  Save.write();
+  kit.tutor(null);
+  document.body.classList.remove('tutoring');
+}
 
 // ── colours (the Glitch Pong set) ──
 const C = { cyan: '#71efff', pink: '#ff58d9', purple: '#9a5dff', amber: '#ffd27a', red: '#ff4d6d', green: '#50fa7b', text: '#eef7ff', void: '#03040a' };
@@ -232,13 +284,14 @@ function onEvent(s, e, live) {
       break;
     }
     case 'go': if (live) audio.countdown('GO'); break;
-    case 'move': snd('move'); break;
-    case 'rotate': snd('rotate'); break;
-    case 'hold': snd('hold'); break;
+    case 'move': snd('move'); if (live) lesson.moves++; break;
+    case 'rotate': snd('rotate'); if (live) lesson.turns++; break;
+    case 'hold': snd('hold'); if (live) lesson.holds++; break;
     case 'slide': snd('move'); float(cellX(s.piece ? s.piece.x + 1 : 5), wellMidY(s), 'ICE', '#cfe8ff', 14); break;
     case 'quantumFlip': snd('quantum'); break;
     case 'hardDrop': {
       snd('hard', e.rows);
+      if (live) lesson.drops++;
       if (e.rows > 1) {
         // a streak down the columns it fell through
         const xs = [...new Set(e.cells.map(([x]) => x))];
@@ -248,9 +301,10 @@ function onEvent(s, e, live) {
       fx.shake = Math.max(fx.shake, 0.08);
       break;
     }
-    case 'lock': if (!fx.drops.length) snd('land'); break;
+    case 'lock': if (!fx.drops.length) snd('land'); if (live) lesson.locks++; break;
     case 'step':
       snd('step');
+      if (live) lesson.steps++;
       fx.glitch = Math.max(fx.glitch, 0.12);
       if (live) { Bad.say('step', null, { chance: 0.25 }); ballSay('step', 0.3); }
       break;
@@ -260,6 +314,7 @@ function onEvent(s, e, live) {
       break;
     case 'cleared': {
       const y = cellY(s, HIDDEN) + 60;
+      if (live) lesson.lines += e.n;
       if (e.quad) {
         snd('quad');
         float(cx, wellMidY(s) - 40, e.b2b ? 'BACK-TO-BACK FULL DEFRAG' : 'FULL DEFRAG', C.cyan, e.b2b ? 30 : 34);
@@ -287,6 +342,7 @@ function onEvent(s, e, live) {
     case 'strike': float(cx, cellY(s, e.y), 'POWER STRIKE', C.amber, 18); break;
     case 'glitchWarn':
       snd('warn');
+      if (live) lesson.warned = true;
       if (live) Bad.say('glitch_' + e.kind, null, { chance: 0.4 });
       break;
     case 'glitch':
@@ -350,6 +406,7 @@ function onEvent(s, e, live) {
       break;
     case 'sectorClear':
       snd('sector');
+      if (live && e.n === 1) endTutor();
       banner(`SECTOR ${pad2(e.n)} CLEAN`, `+${e.coins} ◎ COINS`, e.extra ? `CLEAR BONUS +${e.bonus}   ·   +1 BACKUP` : `CLEAR BONUS +${e.bonus}`, TUNE.CLEAR);
       if (!live) break;
       Wallet.award(e.coins);
@@ -380,11 +437,30 @@ function release() { held.left = held.right = false; held.dir = 0; input.soft = 
 function startRun(opts = {}) {
   audio.init();
   save.runs++; Save.write();
-  run = createRun(Object.assign({ moods: save.moods }, opts));
+  run = createRun(Object.assign({ moods: save.moods, difficulty: save.difficulty }, opts));
   view = run; fx = newFx(); acc = 0; release();
   mode = 'play';
+  // the guided first run: once, from sector 1, on Easy or Medium
+  endTutorView();
+  if (!save.tutorialDone && run.n === 1 && run.difficulty !== 'hard') {
+    tutor = createTutor(TUTOR_STEPS);
+    Object.keys(lesson).forEach((k) => { lesson[k] = typeof lesson[k] === 'boolean' ? false : 0; });
+    document.body.classList.add('tutoring');
+  }
   show(null);
   handle(run, true);
+  if (run.difficulty !== 'medium') Bad.say(run.difficulty === 'hard' ? 'diffHard' : 'diffEasy', null, { chance: 0.7 });
+}
+function endTutorView() { tutor = null; kit.tutor(null); document.body.classList.remove('tutoring'); }
+// Play: choose how hard first
+function pickDifficulty() {
+  kit.difficulty({
+    current: save.difficulty,
+    bests: { easy: save.bestEasy, medium: save.bestMedium, hard: save.bestHard },
+    onPick: (id) => { save.difficulty = id; Save.write(); startRun({ difficulty: id }); },
+    onBack: () => show('scrMenu')
+  });
+  show('scrDiff');
 }
 
 function chips(list) {
@@ -395,7 +471,8 @@ const clockOf = (t) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}
 // the tenth sector is clean: the game has been beaten. The run can go on, or stop here.
 function won() {
   mode = 'won'; release();
-  save.restored++; Save.write();
+  recordRestore(save, run); Save.write();
+  checkAchievements();
   const r = runRecap(run);
   Cabinet.report('run', { score: r.score, sector: r.sector, restored: true });
   audio.sfx('restored');
@@ -412,6 +489,8 @@ function endRun() {
   mode = 'over';
   const fresh = recordRun(save, s);
   Save.write();
+  endTutorView();
+  ach.check(achievementStats(save, null));
   const r = runRecap(s);
   Cabinet.report('run', { score: r.score, sector: r.sector, restored: r.restored });
   if (!r.restored) audio.sfx('over');
@@ -443,7 +522,8 @@ function pause(auto = false) {
   if (mode !== 'play') return;
   mode = 'pause'; release();
   pausedAt = performance.now(); pauseNagged = false; autoPaused = auto;
-  $('pSector').textContent = pad2(run.n);
+  $('pSector').textContent = `${pad2(run.n)} · ${difficultyOf(run.difficulty).name}`;
+  $('btnSkipTut').style.display = tutor ? '' : 'none';
   audio.bend(1, 900);
   show('scrPause');
   if (!auto) Bad.say('pause', null, { force: true });
@@ -489,6 +569,14 @@ function update(dt) {
       // the 3-2-1 before a sector
       const n = run.phase === 'intro' && run.phaseT <= 2.4 ? Math.ceil(run.phaseT / 0.8) : 0;
       if (n !== fx.count) { fx.count = n; if (n > 0) audio.countdown(String(n)); }
+      if (tutor) {
+        lesson.heat = run.heat;
+        const st = run.phase === 'play' ? tutor.tick(dt, lesson) : null;
+        if (tutor.finished) endTutor();
+        else kit.tutor(st, tutor.progress(), input.kind === 'touch');
+      }
+      achT += dt;
+      if (achT > 0.5) { achT = 0; checkAchievements(); }
       const key = run.packetT > 0 ? 'p' : run.critical ? 'c' : '';
       if (key !== bent) { bent = key; audio.bend(key === 'c' ? 1.05 : 1, key === 'p' ? 2200 : 18000); }
     }
@@ -506,7 +594,9 @@ function update(dt) {
     menuT += dt;
     if (menuSaid === 1 && menuT > 14) { menuSaid = 2; Bad.say('attract'); }
     else if (menuSaid === 2 && menuT > 50) { menuSaid = 3; Bad.say('idleMenu'); }
-  } else if (mode === 'pause' && !pauseNagged && performance.now() - pausedAt > 25000) {
+  }
+  if (mode !== 'play') kit.tutor(null);
+  if (mode === 'pause' && !pauseNagged && performance.now() - pausedAt > 25000) {
     pauseNagged = true;
     Bad.say('pauseLong');
   }
@@ -1161,6 +1251,7 @@ function refreshSettings() {
   $('setTalk').textContent = 'Bad sector: ' + (save.talk ? 'Talks' : 'Silent');
   $('setTalk').classList.toggle('ghostc', !save.talk);
   $('setTouch').textContent = 'Touch: ' + (save.touch === 'gestures' ? 'Gestures only' : 'Buttons');
+  $('setTutorial').textContent = 'Tutorial: ' + (save.tutorialDone ? 'Done' : 'On next run');
   $('setSaver').textContent = 'Battery saver: ' + (Power.state === 'on' ? 'On' : Power.state === 'auto' ? 'Auto · low battery' : 'Off');
   $('setSaver').classList.toggle('ghostc', Power.saving);
   const skins = Look.available;
@@ -1173,8 +1264,11 @@ function refreshSettings() {
 }
 function click() { audio.init(); audio.sfx('click'); }
 
-$('btnPlay').onclick = () => { click(); startRun(); };
-$('btnRetry').onclick = () => { click(); audio.bend(1, 18000); startRun(); };
+$('btnPlay').onclick = () => { click(); pickDifficulty(); };
+$('btnRetry').onclick = () => { click(); audio.bend(1, 18000); startRun({ difficulty: run ? run.difficulty : save.difficulty }); };
+$('btnAchv').onclick = () => { click(); kit.achievements({ ach, stats: achievementStats(save, null), onBack: () => show('scrMenu') }); show('scrAchv'); };
+$('btnSkipTut').onclick = () => { click(); endTutor(); resume(); };
+$('setTutorial').onclick = () => { click(); save.tutorialDone = !save.tutorialDone; Save.write(); refreshSettings(); };
 $('btnOverMenu').onclick = () => { click(); toMenu(); };
 $('btnKeepGoing').onclick = () => {
   click();
@@ -1189,10 +1283,14 @@ $('btnHow').onclick = () => { click(); show('scrHow'); };
 $('btnRecord').onclick = () => {
   click();
   const m = Math.floor(save.seconds / 60);
+  const best = (n) => (n ? n.toLocaleString('en-US') : '—');
   $('recordList').innerHTML = chips([
-    ['Runs', save.runs], ['Rows cleared', save.lines], ['Full defrags', save.quads], ['Top-outs', save.topOuts],
-    ['Sectors', save.sectors], ['Eyes survived', save.eyes], ['Staring contests', save.staring], ['Drive restored', save.restored],
-    ['Coins paid', '◎ ' + save.coins], ['Time defragging', m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`]
+    ['Best · Easy', best(save.bestEasy)], ['Best · Medium', best(save.bestMedium)], ['Best · Hard', best(save.bestHard), true],
+    ['Deepest sector', save.bestSector || '—'], ['Runs', save.runs], ['Time defragging', m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`],
+    ['Rows cleared', save.lines], ['Full defrags', save.quads], ['Best combo', save.maxCombo], ['Close calls', save.closeCalls],
+    ['Corruption cleared', save.quarantined], ['Glitches survived', save.glitches], ['Glitch steps', save.steps], ['Power cells', save.powers],
+    ['Top-outs', save.topOuts], ['Sectors', save.sectors], ['Eyes survived', save.eyes], ['Staring contests', save.staring],
+    ['Drive restored', save.restored], ['Restored on Hard', save.hardRestored], ['Achievements', `${ach.count()} / ${ach.total()}`, true], ['Coins paid', '◎ ' + save.coins, true]
   ]);
   $('recordNote').innerHTML = save.topOuts
     ? `THE STACK HAS REACHED THE TOP <b>${save.topOuts}</b> TIMES. IT BRINGS THIS UP.`
@@ -1232,7 +1330,7 @@ $('setReset').onclick = () => {
   click();
   if (performance.now() - resetArmed > 4000) { resetArmed = performance.now(); $('setReset').textContent = 'Sure? Press again'; return; }
   resetArmed = 0;
-  const keep = { vol: save.vol, fx: save.fx, moods: save.moods, talk: save.talk, ghost: save.ghost, touch: save.touch };
+  const keep = { vol: save.vol, fx: save.fx, moods: save.moods, talk: save.talk, ghost: save.ghost, touch: save.touch, difficulty: save.difficulty, tutorialDone: save.tutorialDone };
   Save.reset(); Object.assign(save, Save.data, keep); Save.data = save; Save.write();
   $('setReset').textContent = 'Erase what it keeps';
   refreshMenu();

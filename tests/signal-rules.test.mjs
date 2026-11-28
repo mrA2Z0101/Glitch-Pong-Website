@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as R from '../signal/js/rules.js';
 import { STATIC_LINES, BALL_LINES, EXIT_FLICKER, pick, fill } from '../signal/js/voice.js';
+import { createAchievements, DIFFICULTY_IDS } from '../glitchcade-kit.js';
 
 // Signal Lost (cabinet 04), a glitched take on the maze chase: the rules in
 // signal/js/rules.js and the two voices in signal/js/voice.js. The run is
@@ -47,6 +48,9 @@ function botRun(seed, maxSeconds, opts = {}) {
   const events = advance(s, maxSeconds, (st) => { if (n++ % 4 === 0) hold = R.botInput(st, 1); return hold; });
   return { s, events };
 }
+// the long Medium runs, played once and shared by the tests that read them
+const longRuns = {};
+const longRun = (seed) => longRuns[seed] || (longRuns[seed] = botRun(seed, 1100));
 const reachable = (m) => { const d = R.distances(m, R.START); return [...m.packets, ...m.overrides].every((i) => d[i] >= 0); };
 
 test('there are ten mazes, and every one of them is fair', () => {
@@ -88,6 +92,19 @@ test('the static is never as fast as the ball, and gets better at junctions', ()
     assert.ok(R.chaserSpeed(n) < TUNE.SPEED, `maze ${n}`);
     assert.ok(R.frightTime(n) >= TUNE.FRIGHT_MIN);
     assert.ok(R.lapseChance(n) >= 0.05 && R.lapseChance(n) <= 0.2);
+    // on every difficulty: never as fast as the ball, always a moment to catch it, still slow in the tunnel
+    for (const id of DIFFICULTY_IDS) {
+      const d = R.DIFFICULTY[id];
+      assert.ok(R.chaserSpeed(n, d) < TUNE.SPEED, `${id}, maze ${n}: ${R.chaserSpeed(n, d)}`);
+      assert.ok(R.chaserSpeed(n, d) > TUNE.TUNNEL_SPEED, `${id}: slower in the tunnel than out of it`);
+      assert.ok(R.frightTime(n, d) >= 2, `${id}, maze ${n}: an override lasts long enough to use`);
+      assert.ok(R.lapseChance(n, d) > 0, id);
+    }
+  }
+  // and on a run, at the most it ever reaches, still under the ball's speed
+  for (const difficulty of DIFFICULTY_IDS) {
+    const s = R.createRun({ seed: 1, difficulty, maze: 40 });
+    assert.ok(R.chaserSpeed(s.n, s.diff) < TUNE.SPEED, difficulty);
   }
   assert.ok(R.chaserSpeed(10) > R.chaserSpeed(1));
   assert.ok(R.lapseChance(10) < R.lapseChance(1));
@@ -477,7 +494,7 @@ test('doing nothing loses every ball and clears nothing', () => {
 });
 
 test('the game can be beaten: a competent player clears all ten mazes', () => {
-  const runs = [1, 2, 3, 4].map((seed) => botRun(seed, 1100));
+  const runs = [1, 2, 3, 4].map(longRun);
   const reached = runs.map((r) => r.s.n), won = runs.filter((r) => r.s.phase === 'won').length;
   if (process.env.SHOW_SCORES) console.log('mazes reached', reached, 'won', won, 'scores', runs.map((r) => Math.floor(r.s.score)));
   assert.ok(won >= 2, `at least half the runs restore the signal: ${won} of 4 (reached ${reached})`);
@@ -513,7 +530,9 @@ test('the save: junk is dropped, runs are folded in, bests only go up', () => {
   advance(s, 240, {});
   s.score = 900;
   let fresh = R.recordRun(save, s);
-  assert.deepEqual(fresh, { best: true, maze: true });
+  assert.deepEqual(fresh, { best: true, maze: true, bestHere: true });
+  assert.equal(save.bestMedium, 900, 'the best on that difficulty too');
+  assert.equal(save.bestEasy, 0);
   assert.equal(save.best, 900);
   assert.equal(save.ballsLost, TUNE.BALLS);
   assert.equal(save.caughtBy, TUNE.BALLS);
@@ -521,12 +540,131 @@ test('the save: junk is dropped, runs are folded in, bests only go up', () => {
   fresh = R.recordRun(save, s);
   assert.equal(fresh.best, false);
   assert.equal(save.best, 900);
+  // the new fields: a difficulty that is one of the three, the lesson off until it is done
+  assert.equal(R.defaultSave().difficulty, 'medium');
+  assert.equal(R.defaultSave().tutorialDone, false);
+  assert.equal(R.sanitizeSave({ difficulty: 'hard', tutorialDone: 1 }).difficulty, 'hard');
+  assert.equal(R.sanitizeSave({ difficulty: 'nightmare' }).difficulty, 'medium');
+  assert.equal(R.sanitizeSave({ tutorialDone: 1 }).tutorialDone, true);
+  assert.equal(R.sanitizeSave({ bestHard: '77.5', packets: -4 }).bestHard, 77);
+  assert.equal(R.sanitizeSave({ packets: -4 }).packets, 0);
+  // Glitch Pong's save export carries the first 30 fields, numbers and switches only:
+  // every one of them that is a count fits in that
+  const keys = Object.keys(R.defaultSave()), carried = keys.slice(0, 30);
+  for (const k of keys) if (typeof R.defaultSave()[k] !== 'string') assert.ok(carried.includes(k), `${k} travels with the export`);
+});
+
+// ── difficulty and achievements ──
+test('Easy, Medium and Hard: slower and kinder, the game as made, faster and meaner', () => {
+  assert.deepEqual(Object.keys(R.DIFFICULTY), DIFFICULTY_IDS);
+  const [e, m, h] = DIFFICULTY_IDS.map((difficulty) => R.createRun({ seed: 3, difficulty }));
+  assert.equal(R.createRun({ seed: 3 }).difficulty, 'medium', 'Medium if none is given');
+  assert.equal(R.createRun({ seed: 3, difficulty: 'impossible' }).difficulty, 'medium');
+  assert.deepEqual([e.balls, m.balls, h.balls], [5, TUNE.BALLS, 2]);
+  assert.deepEqual([e.scoreMult, m.scoreMult, h.scoreMult], [0.75, 1, 1.5]);
+  // Medium is the game as it was made: TUNE exactly
+  assert.deepEqual(R.DIFFICULTY.medium, { chaser: 1, chaserMax: TUNE.CHASER_MAX, fright: 1, balls: TUNE.BALLS, glitch: 1, warn: 1, eye: TUNE.EYE_SHOTS, lapse: 1 });
+  for (let n = 1; n <= 12; n++) {
+    assert.ok(R.chaserSpeed(n, e.diff) < R.chaserSpeed(n, m.diff) && R.chaserSpeed(n, m.diff) < R.chaserSpeed(n, h.diff), `maze ${n}`);
+    assert.ok(R.frightTime(n, e.diff) > R.frightTime(n, m.diff) && R.frightTime(n, m.diff) > R.frightTime(n, h.diff));
+  }
+  assert.ok(e.diff.glitch > 1 && h.diff.glitch < 1 && e.diff.warn > 1 && h.diff.warn < 1);
+  assert.ok(e.diff.eye < m.diff.eye && h.diff.eye > m.diff.eye);
+  // THE EYE brings that many shots
+  for (const s of [e, m, h].map((x) => playing({ difficulty: x.difficulty }))) {
+    s.heat = 100;
+    advance(s, 0.1, {});
+    assert.equal(s.eye.shots, s.diff.eye);
+  }
+  // the same packets, override and catch score x0.75, x1 and x1.5
+  const scored = DIFFICULTY_IDS.map((difficulty) => {
+    const s = playing({ difficulty });
+    const [ov] = [...s.maze.overrides];
+    const o = R.xy(ov);
+    const c = loose(s, 0, o.x + 3, o.y);
+    put(s.ball, o.x, o.y + 1);
+    const events = advance(s, 0.25, { dir: UP });
+    assert.ok(events.some((x) => x.type === 'override'));
+    const p = R.pos(c);
+    put(s.ball, Math.round(p.x), Math.round(p.y));
+    const caught = advance(s, 0.2, {}).find((x) => x.type === 'catch');
+    return [Math.round(s.score), caught.pts];
+  });
+  assert.deepEqual(scored.map((x) => x[1]), [TUNE.CATCH * 0.75, TUNE.CATCH, TUNE.CATCH * 1.5].map(Math.round));
+  assert.equal(scored[0][0], Math.round(scored[1][0] * 0.75));
+  assert.equal(scored[2][0], Math.round(scored[1][0] * 1.5));
+  // Hard is still fair: the bot restores the signal on it, at the same pace it plays Medium
+  // (scripts/signal-sim.mjs-style runs of seeds 1 to 8 on Hard: 3 of 8 restore it, the rest reach maze 7 to 10)
+  const runs = [1, 2].map((seed) => botRun(seed, 1100, { difficulty: 'hard' }));
+  const reached = runs.map((r) => r.s.n), won = runs.filter((r) => r.s.phase === 'won').length;
+  if (process.env.SHOW_SCORES) console.log('hard: mazes reached', reached, 'won', won);
+  assert.ok(won >= 1, `Hard can be beaten: ${won} of 2 (reached ${reached})`);
+  assert.ok(reached.every((n) => n >= 6), `and every run on Hard gets a good way in: ${reached}`);
+  // Easy is kinder than Medium: the same bot loses fewer balls getting through the first mazes
+  const lost = (difficulty) => [1, 2, 3].reduce((sum, seed) => sum + botRun(seed, 200, { difficulty }).s.stats.ballsLost, 0);
+  assert.ok(lost('easy') <= lost('medium'), 'Easy costs no more balls than Medium');
+});
+
+test('the achievements: ids that survive the save, goals the game can reach, and they unlock mid-run', () => {
+  const ids = R.ACHIEVEMENTS.map((a) => a.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(R.ACHIEVEMENTS.length >= 16 && R.ACHIEVEMENTS.length <= 18);
+  assert.equal(R.ACHIEVEMENTS.filter((a) => a.secret).length, 2);
+  const stats = R.achievementStats(R.defaultSave(), null);
+  for (const a of R.ACHIEVEMENTS) {
+    assert.match(a.id, /^[a-z0-9_-]{1,40}$/);
+    assert.ok(a.stat in stats, `${a.id}: ${a.stat} is something the game counts`);
+    assert.ok(a.goal >= 1 && a.name === a.name.toUpperCase() && a.desc.length <= 80, a.id);
+    assert.ok(a.coins === undefined || (a.coins >= 2 && a.coins <= 15), `${a.id}: pays what the other cabinets pay`);
+    assert.equal(stats[a.stat], 0, `${a.id}: nothing is unlocked on a fresh save`);
+  }
+  // a run in progress counts toward them as it goes
+  const save = R.defaultSave();
+  save.packets = 4999; save.bestMaze = 4;
+  const s = playing({ maze: 5 });
+  put(s.ball, 9, 13);
+  advance(s, 0.4, { dir: LEFT });
+  const live = R.achievementStats(save, s);
+  assert.ok(live.packets >= 5000);
+  assert.equal(live.bestMaze, 5);
+  const store = () => ({ v: null, read() { return this.v; }, write(x) { this.v = x; } });
+  const got = createAchievements('signal', R.ACHIEVEMENTS, { store: store() }).check(live).map((a) => a.id);
+  for (const id of ['packets_5000', 'maze_5']) assert.ok(got.includes(id), id);
+  // the tenth maze cleared on Hard without losing a ball
+  const done = R.defaultSave(), w = R.createRun({ seed: 1, difficulty: 'hard' });
+  R.recordRestore(done, w);
+  assert.deepEqual([done.restored, done.hardRestored, done.cleanRestored], [1, 1, 1]);
+  // a whole bot run unlocks a good handful, and the save keeps what it counted
+  const run = longRun(2);
+  const after = R.defaultSave();
+  R.recordRun(after, run.s);
+  if (run.s.phase === 'won') R.recordRestore(after, run.s);
+  assert.equal(after.packets, run.s.stats.packets);
+  assert.equal(after.bestChain, run.s.bestChain);
+  const many = createAchievements('signal', R.ACHIEVEMENTS, { store: store() }).check(R.achievementStats(after, null));
+  assert.ok(many.length >= 8, `a full run unlocks ${many.length}: ${many.map((a) => a.id)}`);
+  // and the tunnel, the overrides and Critical Heat are counted as they happen
+  assert.ok(run.s.stats.tunnels > 0 && run.s.stats.overrides > 0 && run.s.stats.criticals > 0);
+});
+
+test('the guided first run has a step for each control, and for overrides, Heat, the warnings and THE EYE', () => {
+  const game = src('signal/js/game.js');
+  for (const id of ['steer', 'early', 'dash', 'tunnel', 'override', 'heat', 'glitch', 'eye']) assert.match(game, new RegExp(`id: '${id}'`), `a step for ${id}`);
+  assert.match(game, /createTutor\(/);
+  assert.match(game, /tutorialDone/);
+  assert.match(game, /createAchievements\('signal'/);
+  // the tunnel step is told when the ball goes through
+  const s = playing();
+  put(s.ball, 1, s.maze.tunnel);
+  const events = advance(s, 0.6, { dir: LEFT });
+  assert.ok(events.some((e) => e.type === 'tunnel'));
+  assert.equal(s.stats.tunnels, 1);
 });
 
 // ── the two voices ──
 const FULL = {
   runs: 7, next: 8, caughtBy: 21, catches: 9, best: 5000, restored: 2, coins: 44, hour: 2, input: 'touch', cabinet: true,
-  pongRally: 41, pongWins: 3, pongEyes: 4, bpSectors: 12, nexusEaten: 6, maze: 4, balls: 2, away: 12, name: 'PING'
+  pongRally: 41, pongWins: 3, pongEyes: 4, bpSectors: 12, nexusEaten: 6, maze: 4, balls: 2, away: 12, name: 'PING', ach: 'BURST TRANSMISSION'
 };
 
 test('the static talks in capitals, the ball in lower case, and no line is left with a hole in it', () => {
@@ -589,6 +727,8 @@ test('the page loads the arcade\'s shared files at the arcade\'s versions, and i
   for (const d of [0, 1, 2, 3]) assert.ok(html.includes(`<i data-d="${d}">`), `the touch pad has an arrow for direction ${d}`);
   assert.ok(html.includes('id="setPad"'), 'a setting for where the pad sits');
   assert.ok(html.includes('id="scrWon"'), 'a screen for beating the game');
+  assert.ok(html.includes('id="btnAchv"') && html.includes('id="setTutorial"') && html.includes('id="btnSkipTut"'), 'achievements, the tutorial again, and a way out of it');
+  assert.ok(src('signal/js/rules.js').includes("from '../../glitchcade-kit.js?v=kit-1'"), 'the kit at the version DEFRAG loads');
   // every maze has music, and every file is one the other cabinets already ship
   const audio = src('signal/js/audio.js');
   for (const m of R.MAZES) assert.match(audio, new RegExp(`\\n  ${m.rule}: \\[`), `music for ${m.name}`);

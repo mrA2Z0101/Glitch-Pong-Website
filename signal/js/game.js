@@ -8,8 +8,10 @@
 // ═══════════════════════════════════════════════════════════════════════════
 import {
   TUNE, W, H, DIRS, CHASERS, WALL, DOOR, PAD_SIDES, mazeSpec,
-  createRun, step, botInput, continueRun, heatMultiplier, pos, xy, idx, runRecap, recordRun
+  createRun, step, botInput, continueRun, heatMultiplier, pos, xy, idx, runRecap, recordRun,
+  ACHIEVEMENTS, achievementStats, recordRestore
 } from './rules.js';
+import { createAchievements, createTutor, mountKit, achievementStore, difficultyOf } from '../../glitchcade-kit.js?v=kit-1';
 import { STATIC_LINES, BALL_LINES, EXIT_FLICKER, AWAY_TITLE, pick } from './voice.js';
 import { Wallet, Save, Cabinet, Look, otherCabinets } from './wallet.js';
 import { createAudio } from './audio.js';
@@ -33,6 +35,60 @@ const audio = createAudio();
 const save = Save.data;
 if (Save.fresh && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) save.fx = false;
 const fxFull = () => save.fx;
+
+// ── difficulty, achievements and the guided first run (glitchcade-kit.js) ──
+const kit = mountKit({ screens: stage, stage, sfx: () => { audio.init(); audio.sfx('click'); } });
+const ach = createAchievements('signal', ACHIEVEMENTS, {
+  store: achievementStore,
+  // an unlock pays into the wallet, and counts as coins this cabinet paid
+  pay: (n) => { if (n > 0) { Wallet.award(n); save.coins += n; Save.write(); } }
+});
+ach.onUnlock((a) => {
+  kit.achievementToast(a, ach.coinsFor(a));
+  audio.sfx('extra');
+  Static.say('achievement', { ach: a.name }, { chance: 0.6 });
+});
+let achT = 0;
+function checkAchievements() {
+  if (!run || view !== run) return;
+  ach.check(achievementStats(save, mode === 'over' ? null : run));
+}
+// The lesson: one step at a time, each up until it has been done. `lesson`
+// is what it counts while it runs.
+const TUTOR_STEPS = [
+  { id: 'steer', text: 'Steer with the arrow keys or W A S D. The ball keeps going until a wall stops it.',
+    touch: 'Slide your thumb round the pad, or swipe anywhere, to steer. The ball keeps going until a wall stops it.',
+    done: (e) => e.turns >= 3 },
+  { id: 'early', text: 'Press a direction before you reach a junction: the ball takes that turn when it gets there.',
+    touch: 'Steer before you reach a junction: the ball takes that turn when it gets there.',
+    done: (e, shown) => e.corners >= 3 && shown >= 4 },
+  { id: 'packets', text: 'Take every packet to clear the maze. Four pieces of static hunt you. None is as fast as you. Touch one and the ball is gone.',
+    done: (e, shown) => e.packets >= 25 && shown >= 6 },
+  { id: 'dash', text: 'SPACE is the dash: a moment at double speed, to get out of trouble. Then 6 seconds to come back.',
+    touch: 'DASH is a moment at double speed, to get out of trouble. Then 6 seconds to come back.',
+    done: (e, shown) => (e.dashes >= 1 && shown >= 2) || shown >= 10 },
+  { id: 'tunnel', text: 'The gap in the side wall is a tunnel: out one side, in the other. The static is slow in it.',
+    done: (e, shown) => (e.tunnels >= 1 && shown >= 2) || shown >= 12 },
+  { id: 'override', text: 'Take an override, the big ones near the corners: for a few seconds the static runs from you, and you can catch it.',
+    done: (e, shown) => (e.overrides >= 1 && shown >= 4) || shown >= 14 },
+  { id: 'heat', text: 'HEAT, the bar at the bottom, builds with packets and close calls. It multiplies your score, up to x3.',
+    when: (e) => e.heat >= 8, done: (e, shown) => shown >= 7 },
+  { id: 'glitch', text: 'Every trap is shown first: a corridor flashes before it fires, a wall glows before it moves. Get out of the way.',
+    when: (e) => e.warned || e.heat >= 25, done: (e, shown) => shown >= 7 },
+  { id: 'eye', text: 'At full Heat THE EYE arrives. It looks down the corridor you are in, then fires along it. Turn a corner.',
+    when: (e) => e.eye || e.heat >= 45, done: (e, shown) => shown >= 7 },
+  { id: 'play', text: 'Clear the maze. We are watching.', filler: true, done: () => false }
+];
+let tutor = null;
+const lesson = { turns: 0, corners: 0, packets: 0, dashes: 0, tunnels: 0, overrides: 0, heat: 0, warned: false, eye: false };
+let lessonDir = -1;
+function endTutor() {
+  if (!tutor) return;
+  save.tutorialDone = true;
+  Save.write();
+  endTutorView();
+}
+function endTutorView() { tutor = null; kit.tutor(null); document.body.classList.remove('tutoring'); }
 
 // ── colours (the Glitch Pong set) ──
 const C = { cyan: '#71efff', pink: '#ff58d9', purple: '#9a5dff', amber: '#ffd27a', red: '#ff4d6d', green: '#50fa7b', text: '#eef7ff', void: '#03040a' };
@@ -234,10 +290,12 @@ function onEvent(s, e, live) {
     case 'go': if (live) audio.countdown('GO'); break;
     case 'packet':
       snd('packet', e.chain);
+      if (live) lesson.packets++;
       if (live && e.chain === 40) ballSay('showoff', 0.7);
       break;
     case 'override':
       snd('override');
+      if (live) lesson.overrides++;
       fx.flash = 0.12; fx.panic = 0.6;
       if (live) { Static.say('override', null, { chance: 0.5 }); ballSay('override', 0.5); }
       break;
@@ -257,7 +315,8 @@ function onEvent(s, e, live) {
       float(x, y - 14, 'CLOSE +' + e.pts, C.amber, 15);
       if (live) Static.say('closeCall', null, { chance: 0.08 });
       break;
-    case 'dash': snd('dash'); break;
+    case 'dash': snd('dash'); if (live) lesson.dashes++; break;
+    case 'tunnel': if (live) lesson.tunnels++; break;
     case 'release':
       snd('release');
       if (live) Static.say('release', { name: nameOf(e.id) }, { chance: 0.12 });
@@ -291,19 +350,19 @@ function onEvent(s, e, live) {
       snd('eye');
       float(cx, cy - 150, 'THE EYE', C.purple, 40);
       fx.glitch = 0.5; fx.shake = 0.3;
-      if (live) { audio.music('eye'); Static.say('eyeArrive', null, { force: true }); ballSay('eye', 0.6); }
+      if (live) { lesson.eye = true; audio.music('eye'); Static.say('eyeArrive', null, { force: true }); ballSay('eye', 0.6); }
       break;
     case 'eyeSurvived':
       snd('clear');
       float(cx, cy - 150, 'IT HAS GONE  +' + e.pts, C.cyan, 28);
       if (live) { audio.music(s.maze.rule); Static.say('eyeSurvived', null, { force: true }); ballSay('eyeSurvived', 0.6); }
       break;
-    case 'lineWarn': snd('warn'); break;
+    case 'lineWarn': snd('warn'); if (live) lesson.warned = true; break;
     case 'lineFire':
       snd(e.cause === 'train' ? 'train' : 'fire');
       fx.shake = Math.max(fx.shake, 0.3);
       break;
-    case 'wallWarn': snd('warn'); break;
+    case 'wallWarn': snd('warn'); if (live) lesson.warned = true; break;
     case 'wallMove':
       snd('wall');
       wallsFor = '';
@@ -311,6 +370,7 @@ function onEvent(s, e, live) {
       break;
     case 'mazeClear':
       snd('clear');
+      if (live && e.n === 1) endTutor();
       banner(`MAZE ${pad2(e.n)} CLEAR`, `+${e.coins} ◎ COINS`, e.extra ? `CLEAR BONUS +${e.bonus}   ·   +1 BALL` : `CLEAR BONUS +${e.bonus}`, TUNE.CLEAR);
       if (!live) break;
       Wallet.award(e.coins);
@@ -371,11 +431,31 @@ function release() { input.dash = false; }
 function startRun(opts = {}) {
   audio.init();
   save.runs++; Save.write();
-  run = createRun(Object.assign({ moods: save.moods }, opts));
+  run = createRun(Object.assign({ moods: save.moods, difficulty: save.difficulty }, opts));
   view = run; fx = newFx(); acc = 0; noSignalThisRun = false; wallSaid = false; input.dir = -1; release();
   mode = 'play';
+  // the guided first run: once, from maze 1, on Easy or Medium
+  endTutorView();
+  if (!save.tutorialDone && run.n === 1 && run.difficulty !== 'hard') {
+    tutor = createTutor(TUTOR_STEPS);
+    Object.keys(lesson).forEach((k) => { lesson[k] = typeof lesson[k] === 'boolean' ? false : 0; });
+    lessonDir = -1;
+    document.body.classList.add('tutoring');
+  }
   show(null);
   handle(run, true);
+  if (run.difficulty === 'hard') Static.say('diffHard', null, { chance: 0.7 });
+  else if (run.difficulty === 'easy') Static.say('diffEasy', null, { chance: 0.7 });
+}
+// Play: choose how hard first
+function pickDifficulty() {
+  kit.difficulty({
+    current: save.difficulty,
+    bests: { easy: save.bestEasy, medium: save.bestMedium, hard: save.bestHard },
+    onPick: (id) => { save.difficulty = id; Save.write(); startRun({ difficulty: id }); },
+    onBack: () => show('scrMenu')
+  });
+  show('scrDiff');
 }
 
 function chips(list) {
@@ -386,7 +466,8 @@ const clockOf = (t) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}
 // the tenth maze is clear: the game has been beaten. The run can go on, or stop here.
 function won() {
   mode = 'won'; release();
-  save.restored++; Save.write();
+  recordRestore(save, run); Save.write();
+  checkAchievements();
   const r = runRecap(run);
   Cabinet.report('run', { score: r.score, maze: r.maze, restored: true });
   audio.sfx('restored');
@@ -403,6 +484,8 @@ function endRun() {
   mode = 'over';
   const fresh = recordRun(save, s);
   Save.write();
+  endTutorView();
+  ach.check(achievementStats(save, null));
   const r = runRecap(s);
   Cabinet.report('run', { score: r.score, maze: r.maze, restored: r.restored });
   if (!r.restored) audio.sfx('over');
@@ -433,7 +516,8 @@ function pause(auto = false) {
   if (mode !== 'play' || noSignal.t > 0) return;
   mode = 'pause'; release();
   pausedAt = performance.now(); pauseNagged = false; autoPaused = auto;
-  $('pSector').textContent = pad2(run.n);
+  $('pSector').textContent = `${pad2(run.n)} · ${difficultyOf(run.difficulty).name}`;
+  $('btnSkipTut').style.display = tutor ? '' : 'none';
   audio.bend(1, 900);
   show('scrPause');
   if (!auto) Static.say('pause', null, { force: true });
@@ -466,6 +550,18 @@ function update(dt) {
       // the 3-2-1 before a maze
       const n = run.phase === 'intro' && run.phaseT <= 2.4 ? Math.ceil(run.phaseT / 0.8) : 0;
       if (n !== fx.count) { fx.count = n; if (n > 0) audio.countdown(String(n)); }
+      if (tutor) {
+        // a turn taken at a junction, not straight on and not back the way it came
+        const d = run.ball.dir;
+        if (run.phase === 'play' && d >= 0 && lessonDir >= 0 && d !== lessonDir && d !== (lessonDir + 2) % 4) lesson.corners++;
+        if (d >= 0) lessonDir = d;
+        lesson.heat = run.heat;
+        const st = run.phase === 'play' ? tutor.tick(dt, lesson) : run.phase === 'reset' ? tutor.step : null;
+        if (tutor.finished) endTutor();
+        else kit.tutor(st, tutor.progress(), input.kind === 'touch');
+      }
+      achT += dt;
+      if (achT > 0.5) { achT = 0; checkAchievements(); }
       const running = run.chasers.some((c) => c.fright > 0);
       const key = running ? 'r' : run.critical ? 'c' : '';
       if (key !== bent) { bent = key; audio.bend(key === 'c' ? 1.05 : 1, key === 'r' ? 2200 : 18000); }
@@ -484,7 +580,9 @@ function update(dt) {
     menuT += dt;
     if (menuSaid === 1 && menuT > 14) { menuSaid = 2; Static.say('attract'); }
     else if (menuSaid === 2 && menuT > 50) { menuSaid = 3; Static.say('idleMenu'); }
-  } else if (mode === 'pause' && !pauseNagged && performance.now() - pausedAt > 25000) {
+  }
+  if (mode !== 'play' || noSignal.t > 0) kit.tutor(null);
+  if (mode === 'pause' && !pauseNagged && performance.now() - pausedAt > 25000) {
     pauseNagged = true;
     Static.say('pauseLong');
   }
@@ -540,7 +638,7 @@ function hud() {
   if (fx.jam > 0 && mine) signal = signal.replace(/\d/g, () => NOISE[Math.floor(Math.random() * NOISE.length)]);
   set('vBits', signal);
   $('hBits').classList.toggle('stolen', fx.jam > 0 && mine);
-  set('vBalls', '●'.repeat(Math.max(0, s.balls)) + '○'.repeat(Math.max(0, TUNE.BALLS - s.balls)));
+  set('vBalls', '●'.repeat(Math.max(0, s.balls)) + '○'.repeat(Math.max(0, (s.diff ? s.diff.balls : TUNE.BALLS) - s.balls)));
   // it relabels the counter for a moment when it takes one
   set('lBalls', fx.ours > 0 && mine ? 'Ours +1' : 'Balls');
   $('hLives').classList.toggle('mine', fx.ours > 0 && mine);
@@ -560,7 +658,7 @@ function hud() {
   const boss = !!s.eye && mine && s.phase === 'play';
   if (cache.boss !== boss) { cache.boss = boss; $('bossBar').classList.toggle('on', boss); }
   if (boss) {
-    const w = s.eye.lair ? 100 : Math.round(100 * (s.eye.shots + (s.line ? 1 : 0)) / TUNE.EYE_SHOTS);
+    const w = s.eye.lair ? 100 : Math.round(100 * (s.eye.shots + (s.line ? 1 : 0)) / (s.eye.total || TUNE.EYE_SHOTS));
     if (cache.bossW !== w) { cache.bossW = w; $('bossHpFill').style.width = Math.min(100, w) + '%'; }
   }
 }
@@ -1175,6 +1273,7 @@ function refreshSettings() {
   $('setTalk').classList.toggle('ghostc', !save.talk);
   $('setPad').textContent = 'Touch pad: ' + (save.pad === 'off' ? 'Off · swipe only' : save.pad === 'right' ? 'Right' : 'Left');
   $('setPad').classList.toggle('ghostc', save.pad === 'off');
+  $('setTutorial').textContent = 'Tutorial: ' + (save.tutorialDone ? 'Done' : 'On next run');
   $('setSaver').textContent = 'Battery saver: ' + (Power.state === 'on' ? 'On' : Power.state === 'auto' ? 'Auto · low battery' : 'Off');
   $('setSaver').classList.toggle('ghostc', Power.saving);
   const skins = Look.available;
@@ -1187,8 +1286,11 @@ function refreshSettings() {
 }
 function click() { audio.init(); audio.sfx('click'); }
 
-$('btnPlay').onclick = () => { click(); startRun(); };
-$('btnRetry').onclick = () => { click(); audio.bend(1, 18000); startRun(); };
+$('btnPlay').onclick = () => { click(); pickDifficulty(); };
+$('btnRetry').onclick = () => { click(); audio.bend(1, 18000); startRun({ difficulty: run ? run.difficulty : save.difficulty }); };
+$('btnAchv').onclick = () => { click(); kit.achievements({ ach, stats: achievementStats(save, null), onBack: () => show('scrMenu') }); show('scrAchv'); };
+$('btnSkipTut').onclick = () => { click(); endTutor(); resume(); };
+$('setTutorial').onclick = () => { click(); save.tutorialDone = !save.tutorialDone; Save.write(); refreshSettings(); };
 $('btnOverMenu').onclick = () => { click(); toMenu(); };
 $('btnKeepGoing').onclick = () => {
   click();
@@ -1203,9 +1305,14 @@ $('btnHow').onclick = () => { click(); show('scrHow'); };
 $('btnRecord').onclick = () => {
   click();
   const m = Math.floor(save.seconds / 60);
+  const best = (n) => (n ? n.toLocaleString('en-US') : '—');
   $('recordList').innerHTML = chips([
-    ['Runs', save.runs], ['Caught by the static', save.caughtBy], ['Static you caught', save.catches], ['Mazes cleared', save.mazes],
-    ['Eyes survived', save.eyes], ['Signal restored', save.restored], ['Coins paid', '◎ ' + save.coins], ['Time on air', m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`]
+    ['Best · Easy', best(save.bestEasy)], ['Best · Medium', best(save.bestMedium)], ['Best · Hard', best(save.bestHard), true],
+    ['Deepest maze', save.bestMaze || '—'], ['Runs', save.runs], ['Time on air', m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`],
+    ['Packets', save.packets.toLocaleString('en-US')], ['Longest rally', save.bestChain], ['Close calls', save.closeCalls], ['Dashes', save.dashes],
+    ['Caught by the static', save.caughtBy], ['Static you caught', save.catches], ['Most on one override', save.maxCaught], ['Grudges settled', save.grudges],
+    ['Mazes cleared', save.mazes], ['Eyes survived', save.eyes], ['Critical Heat', save.criticals], ['Signal restored', save.restored],
+    ['Restored on Hard', save.hardRestored], ['Achievements', `${ach.count()} / ${ach.total()}`, true], ['Coins paid', '◎ ' + save.coins, true]
   ]);
   $('recordNote').innerHTML = save.caughtBy > save.catches
     ? `IT HAS CAUGHT YOU <b>${save.caughtBy}</b> TIMES TO YOUR <b>${save.catches}</b>. IT BRINGS THIS UP.`
@@ -1244,7 +1351,8 @@ $('setReset').onclick = () => {
   click();
   if (performance.now() - resetArmed > 4000) { resetArmed = performance.now(); $('setReset').textContent = 'Sure? Press again'; return; }
   resetArmed = 0;
-  const keep = { vol: save.vol, fx: save.fx, moods: save.moods, talk: save.talk };
+  // settings stay, and so do the achievements: they paid coins, and earning them again would pay again
+  const keep = { vol: save.vol, fx: save.fx, moods: save.moods, talk: save.talk, pad: save.pad, difficulty: save.difficulty, tutorialDone: save.tutorialDone };
   Save.reset(); Object.assign(save, Save.data, keep); Save.data = save; Save.write();
   $('setReset').textContent = 'Erase what it keeps';
   refreshMenu();
@@ -1277,7 +1385,7 @@ window.addEventListener('keydown', (e) => {
   if (d !== undefined) {
     e.preventDefault();
     input.kind = 'key';
-    if (mode === 'play') input.dir = d;
+    if (mode === 'play') { if (d !== input.dir) lesson.turns++; input.dir = d; }
     return;
   }
   if (e.code === 'Space') {
@@ -1309,6 +1417,7 @@ function steer(d) {
   input.kind = 'touch';
   if (mode !== 'play' || d === input.dir) return;
   input.dir = d;
+  lesson.turns++;
   // a tick in the hand, where the phone can do it, so a turn is felt without looking down
   if (save.fx && navigator.vibrate) { try { navigator.vibrate(8); } catch (err) { /* not allowed here */ } }
 }
@@ -1430,5 +1539,6 @@ requestAnimationFrame(frame);
 window.Signal = {
   get run() { return run; }, get mode() { return mode; }, get view() { return view; }, get fx() { return fx; },
   get bloomOff() { return bloomOff; }, set bloomOff(v) { bloomOff = !!v; slowT = 0; },
-  Static, save, startRun, endRun, pause, resume, toMenu, startNoSignal, won, input
+  Static, save, startRun, endRun, pause, resume, toMenu, startNoSignal, won, input, ach, kit,
+  get tutor() { return tutor; }, lesson
 };

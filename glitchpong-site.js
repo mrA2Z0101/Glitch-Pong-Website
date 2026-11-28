@@ -637,13 +637,17 @@ const GlitchSave = (function() {
   const KEYCODE_RE = /^[A-Za-z0-9]{1,32}$/;
   const num = (v, lo = 0, hi = 1e9) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : null; };
 
-  // A cabinet's own record: a flat object of numbers and switches.
+  // A cabinet's own record: a flat object of numbers, switches and short
+  // settings words (a difficulty, a touch mode). Each game's js/rules.js
+  // cleans it again when its page loads it.
+  const CABINET_FIELDS = 80;
   const cabinetRecord = (v) => {
     if (!v || typeof v !== "object" || Array.isArray(v)) return null;
     const out = {};
-    Object.keys(v).slice(0, 30).forEach((k) => {
+    Object.keys(v).slice(0, CABINET_FIELDS).forEach((k) => {
       if (!ID_RE.test(k)) return;
       if (typeof v[k] === "boolean") out[k] = v[k];
+      else if (typeof v[k] === "string") { if (v[k].length <= 20 && ID_RE.test(v[k])) out[k] = v[k]; }
       else { const n = num(v[k]); if (n !== null) out[k] = Math.floor(n); }
     });
     return out;
@@ -715,6 +719,21 @@ const GlitchSave = (function() {
     glitchcade_nexus_v1: (v) => cabinetRecord(v),
     glitchcade_signal_v1: (v) => cabinetRecord(v),
     glitchcade_defrag_v1: (v) => cabinetRecord(v),
+    // the achievements of cabinets 03 to 05 (glitchcade-kit.js): { game: { id: unlockTime } }
+    glitchcade_cabinet_achievements_v1: (v) => {
+      if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+      const out = {};
+      ["nexus", "signal", "defrag"].forEach((g) => {
+        out[g] = {};
+        const rec = v[g];
+        if (!rec || typeof rec !== "object" || Array.isArray(rec)) return;
+        Object.keys(rec).slice(0, 200).forEach((id) => {
+          const t = num(rec[id]);
+          if (ID_RE.test(id) && t !== null) out[g][id] = Math.floor(t);
+        });
+      });
+      return out;
+    },
     // Breakpoint-only prizes bought at the counter; glitchcade-breakpoint-prizes.js owns the shape.
     glitchcade_breakpoint_prizes_v1: (v) => {
       if (!v || typeof v !== "object" || typeof GlitchBreakpointPrizes === "undefined") return null;

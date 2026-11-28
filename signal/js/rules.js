@@ -17,6 +17,8 @@
 // Positions are in tiles. Time is in seconds. Speeds are tiles a second.
 // ═══════════════════════════════════════════════════════════════════════════
 
+import { difficultyOf, cleanDifficulty } from '../../glitchcade-kit.js?v=kit-1';
+
 export const W = 21, H = 21;
 // right, down, left, up
 export const DIRS = [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }];
@@ -51,6 +53,22 @@ export const TUNE = {
   ECHO_DELAY: 3.5,
   LAG_BEHIND: 3,              // seconds: where LAG thinks you are
   LOYAL_INV: 2
+};
+
+// What each difficulty changes (the names and score multipliers are the
+// arcade's, in glitchcade-kit.js). Medium is TUNE as it stands.
+//   chaser     × the static's speed, and the most it can ever reach (always
+//              under the ball's TUNE.SPEED, on every difficulty)
+//   fright     × how long an override turns the chase round
+//   balls      to start with
+//   glitch     × the time between THE EYE's shots, the train, and the walls moving
+//   warn       × how long every warning shows before it fires or moves
+//   eye        shots THE EYE fires on a visit
+//   lapse      × how often the static misjudges a junction
+export const DIFFICULTY = {
+  easy: { chaser: 0.88, chaserMax: 5.6, fright: 1.3, balls: 5, glitch: 1.35, warn: 1.25, eye: 3, lapse: 1.4 },
+  medium: { chaser: 1, chaserMax: TUNE.CHASER_MAX, fright: 1, balls: TUNE.BALLS, glitch: 1, warn: 1, eye: TUNE.EYE_SHOTS, lapse: 1 },
+  hard: { chaser: 1.06, chaserMax: 6.3, fright: 0.75, balls: 2, glitch: 0.8, warn: 0.85, eye: 6, lapse: 0.75 }
 };
 
 // What a maze pays into the Glitchcade's wallet: the same as a Breakpoint sector.
@@ -88,10 +106,11 @@ export const LAST_MAZE = MAZES.length;
 export function mazeSpec(n) { return MAZES[(n - 1) % MAZES.length]; }
 // after the tenth maze the ten come round again, faster
 export function tierOf(n) { return Math.floor((n - 1) / MAZES.length); }
-export function chaserSpeed(n) { return Math.min(TUNE.CHASER_MAX, TUNE.CHASER + TUNE.CHASER_STEP * (n - 1)); }
-export function frightTime(n) { return Math.max(TUNE.FRIGHT_MIN, TUNE.FRIGHT - TUNE.FRIGHT_STEP * (n - 1)); }
+// `d` is a row of DIFFICULTY (Medium if none is given)
+export function chaserSpeed(n, d = DIFFICULTY.medium) { return Math.min(d.chaserMax, (TUNE.CHASER + TUNE.CHASER_STEP * (n - 1)) * d.chaser); }
+export function frightTime(n, d = DIFFICULTY.medium) { return Math.max(TUNE.FRIGHT_MIN, TUNE.FRIGHT - TUNE.FRIGHT_STEP * (n - 1)) * d.fright; }
 // How often a chaser misjudges a junction: it hunts like a person, and gets better.
-export function lapseChance(n) { return Math.max(0.05, 0.2 - 0.016 * (n - 1)); }
+export function lapseChance(n, d = DIFFICULTY.medium) { return Math.max(0.05, 0.2 - 0.016 * (n - 1)) * d.lapse; }
 
 // ── the four chasers: pieces of static, each with one way of hunting ──
 export const CHASERS = [
@@ -255,12 +274,15 @@ function edgeCells(m, want) {
 // A RUN
 // ═══════════════════════════════════════════════════════════════════════════
 export function createRun(opts = {}) {
+  const difficulty = cleanDifficulty(opts.difficulty);
+  const diff = DIFFICULTY[difficulty];
   const s = {
     rand: mulberry32(opts.seed === undefined ? (Math.random() * 2 ** 31) | 0 : opts.seed),
+    difficulty, diff, scoreMult: difficultyOf(difficulty).score,
     moods: opts.moods !== false,
     t: 0, mazeT: 0, lastPacket: 0,
     n: 0, maze: null, phase: 'intro', phaseT: 0,
-    score: 0, balls: TUNE.BALLS, heat: 0, critical: false,
+    score: 0, balls: diff.balls, heat: 0, critical: false,
     chain: 0, chainT: 0, bestChain: 0, caught: 0,
     ball: null, chasers: [], echo: null,
     mode: 'scatter', modeT: TUNE.SCATTER,
@@ -269,7 +291,11 @@ export function createRun(opts = {}) {
     eye: null, wall: null, trainT: 0, wallT: 0,
     history: [],
     loyalUsed: false, grudge: null,
-    stats: { packets: 0, catches: 0, closeCalls: 0, ballsLost: 0, caughtBy: 0, mazes: 0, eyes: 0, coins: 0, dashes: 0, cause: '', by: '', time: 0, restored: false },
+    stats: {
+      packets: 0, catches: 0, closeCalls: 0, ballsLost: 0, caughtBy: 0, mazes: 0, eyes: 0, coins: 0, dashes: 0,
+      overrides: 0, tunnels: 0, criticals: 0, grudges: 0, maxCaught: 0,
+      cause: '', by: '', time: 0, restored: false
+    },
     events: []
   };
   beginMaze(s, opts.maze || 1);
@@ -306,7 +332,7 @@ function placeAll(s) {
   s.history = [];
   s.echo = null;
   if (s.eye && !s.eye.lair) s.eye = null;
-  if (s.eye) s.eye.t = TUNE.LAIR_EVERY;
+  if (s.eye) s.eye.t = TUNE.LAIR_EVERY * s.diff.glitch;
 }
 
 function beginMaze(s, n) {
@@ -315,8 +341,8 @@ function beginMaze(s, n) {
   s.phase = 'intro';
   s.phaseT = TUNE.INTRO;
   s.loyalUsed = false;
-  s.wall = null; s.wallT = TUNE.LEAK_EVERY; s.trainT = TUNE.TRAIN_EVERY * 0.6;
-  s.eye = s.maze.rule === 'lair' ? { lair: true, shots: Infinity, t: TUNE.LAIR_EVERY } : null;
+  s.wall = null; s.wallT = TUNE.LEAK_EVERY * s.diff.glitch; s.trainT = TUNE.TRAIN_EVERY * 0.6 * s.diff.glitch;
+  s.eye = s.maze.rule === 'lair' ? { lair: true, shots: Infinity, total: Infinity, t: TUNE.LAIR_EVERY * s.diff.glitch } : null;
   placeAll(s);
   emit(s, 'maze', { n, rule: s.maze.rule });
 }
@@ -327,7 +353,10 @@ export function continueRun(s) {
   return s;
 }
 
-function addScore(s, n) { s.score += n; return n; }
+// every score goes through here, and is scaled by the difficulty. The total
+// keeps the fraction (it is shown rounded down); what is handed back to show
+// beside the ball is rounded.
+function addScore(s, n) { const v = n * (s.scoreMult || 1); s.score += v; return Math.round(v); }
 
 function loseBall(s, cause, by) {
   const p = pos(s.ball);
@@ -370,7 +399,7 @@ function clearMaze(s) {
   s.stats.coins += coins;
   const bonus = addScore(s, clearBonus(s.n) * heatMultiplier(s.heat));
   let extra = false;
-  if (s.n % 3 === 0 && s.balls < TUNE.MAX_BALLS) { s.balls++; extra = true; }
+  if (s.n % 3 === 0 && s.balls < Math.max(TUNE.MAX_BALLS, s.diff.balls)) { s.balls++; extra = true; }
   s.line = null;
   if (s.eye && !s.eye.lair) s.eye = null;
   emit(s, 'mazeClear', { n: s.n, lair, coins, bonus, extra });
@@ -385,6 +414,7 @@ function advance(e, dist, atCentre) {
     const left = 1 - e.t;
     if (dist < left) { e.t += dist; return; }
     dist -= left;
+    e.prev = e.cell;
     e.cell = e.next; e.t = 0;
     atCentre(e, true);
   }
@@ -407,6 +437,11 @@ function usePortal(m, e) {
 function ballAtCentre(s, arrived) {
   const b = s.ball, m = s.maze;
   if (arrived) {
+    // through the tunnel (or STACK OVERFLOW's top and bottom): it came from the far side
+    if (b.prev !== undefined && b.prev >= 0) {
+      const a = xy(b.prev), c = xy(b.cell);
+      if (Math.abs(a.x - c.x) > 1 || Math.abs(a.y - c.y) > 1) { s.stats.tunnels++; emit(s, 'tunnel', { cell: b.cell }); }
+    }
     usePortal(m, b);
     if (m.packets.delete(b.cell)) {
       s.chain++; s.chainT = TUNE.CHAIN_WINDOW; s.lastPacket = s.t;
@@ -419,7 +454,8 @@ function ballAtCentre(s, arrived) {
     } else if (m.overrides.delete(b.cell)) {
       addScore(s, TUNE.OVERRIDE * heatMultiplier(s.heat));
       s.caught = 0;
-      const t = frightTime(s.n);
+      s.stats.overrides++;
+      const t = frightTime(s.n, s.diff);
       for (const c of s.chasers) if (c.state === 'out') { c.fright = t; c.turn = true; }
       emit(s, 'override', { cell: b.cell, time: t, left: m.packets.size + m.overrides.size });
     }
@@ -498,7 +534,7 @@ function chaserAtCentre(s, c, arrived) {
   let pick = ways[0];
   if (ways.length > 1) {
     if (c.fright > 0) pick = ways[Math.floor(s.rand() * ways.length)];        // it runs anywhere
-    else if (s.rand() < lapseChance(s.n)) {
+    else if (s.rand() < lapseChance(s.n, s.diff || DIFFICULTY.medium)) {
       // it misjudges the junction, the way a person does
       pick = ways[Math.floor(s.rand() * ways.length)];
       c.lapse = 0.8;
@@ -535,7 +571,7 @@ export function onLine(line, e) {
   return ahead && e.t > 0.72;
 }
 function startLine(s, cells, warn, fire, cause) {
-  s.line = { cells, state: 'warn', t: warn, fire, cause };
+  s.line = { cells, state: 'warn', t: warn * s.diff.warn, fire, cause };
   emit(s, 'lineWarn', { cause });
 }
 
@@ -559,7 +595,7 @@ function planWall(s) {
     if (walls.length) open = walls[Math.floor(s.rand() * walls.length)];
   }
   if (shut < 0 && open < 0) return;
-  s.wall = { shut, open, t: TUNE.WALL_WARN };
+  s.wall = { shut, open, t: TUNE.WALL_WARN * s.diff.warn };
   emit(s, 'wallWarn', { shut, open });
 }
 function applyWall(s) {
@@ -627,11 +663,11 @@ export function step(s, input, dt) {
 
   // ── Heat ──
   s.heat = clamp(s.heat - TUNE.HEAT_DECAY * dt, 0, 100);
-  if (!s.critical && s.heat >= TUNE.CRITICAL) { s.critical = true; emit(s, 'heatCritical'); }
+  if (!s.critical && s.heat >= TUNE.CRITICAL) { s.critical = true; s.stats.criticals++; emit(s, 'heatCritical'); }
   else if (s.critical && s.heat < TUNE.CRITICAL - 20) { s.critical = false; }
   // at full Heat THE EYE arrives, as it does in Glitch Pong
   if (s.heat >= 99 && !s.eye) {
-    s.eye = { lair: false, shots: TUNE.EYE_SHOTS, t: 1.2 };
+    s.eye = { lair: false, shots: s.diff.eye, total: s.diff.eye, t: 1.2 };
     for (const c of s.chasers) c.turn = true;
     emit(s, 'eyeArrive');
   }
@@ -646,7 +682,7 @@ export function step(s, input, dt) {
   }
 
   // ── the static ──
-  const fast = chaserSpeed(s.n);
+  const fast = chaserSpeed(s.n, s.diff);
   for (const c of s.chasers) {
     c.lapse = Math.max(0, c.lapse - dt);
     if (c.state === 'pen') {
@@ -667,7 +703,8 @@ export function step(s, input, dt) {
         const pts = addScore(s, TUNE.CATCH * 2 ** Math.min(3, s.caught) * heatMultiplier(s.heat) * (grudge ? 2 : 1));
         s.caught++;
         s.stats.catches++;
-        if (grudge) s.grudge = null;
+        s.stats.maxCaught = Math.max(s.stats.maxCaught, s.caught);
+        if (grudge) { s.grudge = null; s.stats.grudges++; }
         s.heat = Math.min(100, s.heat + TUNE.HEAT_CATCH);
         c.state = 'home'; c.fright = 0; c.close = false;
         const p = pos(c);
@@ -714,7 +751,7 @@ export function step(s, input, dt) {
         const axis = b.dir >= 0 ? b.dir % 2 : (corridorRun(m, cellOf(b), 0).size >= corridorRun(m, cellOf(b), 1).size ? 0 : 1);
         startLine(s, corridorRun(m, cellOf(b), axis), TUNE.EYE_WARN, TUNE.EYE_FIRE, 'gaze');
         e.shots--;
-        e.t = e.lair ? TUNE.LAIR_EVERY : TUNE.EYE_GAP;
+        e.t = (e.lair ? TUNE.LAIR_EVERY : TUNE.EYE_GAP) * s.diff.glitch;
       }
     }
   }
@@ -722,7 +759,7 @@ export function step(s, input, dt) {
   if (m.rule === 'train' && !s.line) {
     s.trainT -= dt;
     if (s.trainT <= 0) {
-      s.trainT = TUNE.TRAIN_EVERY;
+      s.trainT = TUNE.TRAIN_EVERY * s.diff.glitch;
       const row = new Set();
       for (let x = 0; x < W; x++) if (m.grid[idx(x, m.tunnel)] === OPEN) row.add(idx(x, m.tunnel));
       startLine(s, row, TUNE.TRAIN_WARN, TUNE.TRAIN_FIRE, 'train');
@@ -745,7 +782,7 @@ export function step(s, input, dt) {
     if (s.wall) { s.wall.t -= dt; if (s.wall.t <= 0) applyWall(s); }
     else {
       s.wallT -= dt;
-      if (s.wallT <= 0) { s.wallT = m.rule === 'leak' ? TUNE.LEAK_EVERY : TUNE.DEFRAG_EVERY; planWall(s); }
+      if (s.wallT <= 0) { s.wallT = (m.rule === 'leak' ? TUNE.LEAK_EVERY : TUNE.DEFRAG_EVERY) * s.diff.glitch; planWall(s); }
     }
   }
   return s;
@@ -814,7 +851,7 @@ export function botInput(s, skill = 1) {
     const ball = { cell: b.cell, next: b.next, dir: b.dir, t: b.t, ported: b.ported };
     if (route.begin === 'back') { ball.cell = b.next; ball.next = b.cell; ball.t = 1 - b.t; ball.dir = opposite(b.dir); }
     const sim = {
-      maze: m, n: s.n, mode: s.mode, eye: s.eye, history: s.history, t: s.t, ball,
+      maze: m, n: s.n, diff: s.diff, mode: s.mode, eye: s.eye, history: s.history, t: s.t, ball,
       rand: () => 0.999,                                    // the static at its best: no misjudged junctions
       chasers: threats.map((c) => Object.assign({}, c))
     };
@@ -827,7 +864,7 @@ export function botInput(s, skill = 1) {
       }
       head(m, e, k < route.turns.length ? route.turns[k++] : -1);
     };
-    const dt = 1 / 16, fast = chaserSpeed(s.n);
+    const dt = 1 / 16, fast = chaserSpeed(s.n, s.diff);
     for (let t = 0; t < horizon && dead < 0; t += dt) {
       advance(ball, TUNE.SPEED * dt, turn);
       const at = cellOf(ball);
@@ -910,28 +947,102 @@ export function defaultSave() {
     restored: 0,          // times the tenth maze has been cleared
     coins: 0,             // coins this cabinet has paid (the arcade's daily board subtracts them)
     seconds: 0,
+    // best score on each difficulty, and the lifetime counts the achievements read
+    bestEasy: 0, bestMedium: 0, bestHard: 0,
+    packets: 0, closeCalls: 0, dashes: 0, criticals: 0, grudges: 0,
+    bestChain: 0,         // the longest rally
+    maxCaught: 0,         // the most of the static caught on one override
+    hardRestored: 0,      // the signal restored on Hard
+    cleanRestored: 0,     // ...without losing a ball
     noSignalSeen: false,  // the NO SIGNAL screen has been played once
     vol: 70, fx: true, moods: true, talk: true,
-    pad: 'left'           // touch screens: which side the steering pad is on, or 'off' for swipes only
+    tutorialDone: false,  // the guided first run has been finished or skipped
+    // The two strings go last: Glitch Pong's save export carries the first 30
+    // fields and only numbers and switches, so everything above travels with it.
+    pad: 'left',          // touch screens: which side the steering pad is on, or 'off' for swipes only
+    difficulty: 'medium'  // the last one picked
   };
 }
+const COUNTS = ['best', 'bestMaze', 'runs', 'ballsLost', 'caughtBy', 'catches', 'mazes', 'eyes', 'restored', 'coins', 'seconds',
+  'bestEasy', 'bestMedium', 'bestHard', 'packets', 'closeCalls', 'dashes', 'criticals', 'grudges', 'bestChain', 'maxCaught', 'hardRestored', 'cleanRestored'];
+export const bestKey = (difficulty) => { const d = cleanDifficulty(difficulty); return 'best' + d[0].toUpperCase() + d.slice(1); };
 const int = (v, lo = 0, hi = 1e9) => { const n = Number(v); return Number.isFinite(n) ? clamp(Math.floor(n), lo, hi) : lo; };
 export function sanitizeSave(v) {
   const out = defaultSave();
   if (!v || typeof v !== 'object') return out;
-  for (const k of ['best', 'bestMaze', 'runs', 'ballsLost', 'caughtBy', 'catches', 'mazes', 'eyes', 'restored', 'coins', 'seconds']) out[k] = int(v[k]);
+  for (const k of COUNTS) out[k] = int(v[k]);
   out.vol = v.vol === undefined ? 70 : int(v.vol, 0, 100);
   out.noSignalSeen = !!v.noSignalSeen;
   for (const k of ['fx', 'moods', 'talk']) out[k] = v[k] === undefined ? true : !!v[k];
+  out.tutorialDone = !!v.tutorialDone;
   out.pad = PAD_SIDES.includes(v.pad) ? v.pad : 'left';
+  out.difficulty = cleanDifficulty(v.difficulty);
   return out;
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ACHIEVEMENTS — counters and goals, as Glitch Pong's are (the engine is in
+// glitchcade-kit.js). `stat` names a number achievementStats() hands out:
+// what the save holds from finished runs, plus the run going on now, so they
+// unlock the moment they're earned. Ids are saved: never rename one.
+// ═══════════════════════════════════════════════════════════════════════════
+export const ACHIEVEMENTS = [
+  { id: 'first_maze', name: 'FIRST CONTACT', desc: 'Clear your first maze.', stat: 'mazes', goal: 1, coins: 2 },
+  { id: 'first_catch', name: 'TURNED ROUND', desc: 'Take an override and catch a piece of static.', stat: 'catches', goal: 1, coins: 2 },
+  { id: 'close_25', name: 'INTERFERENCE', desc: 'Have 25 close calls: right next to the static, and away.', stat: 'closeCalls', goal: 25 },
+  { id: 'rally_50', name: 'CARRIER WAVE', desc: 'Take 50 packets in one unbroken rally.', stat: 'bestChain', goal: 50 },
+  { id: 'eye', name: 'LOOKED AWAY', desc: 'Survive THE EYE.', stat: 'eyes', goal: 1 },
+  { id: 'critical', name: 'OVERMODULATED', desc: 'Push Heat to Critical (80%+).', stat: 'criticals', goal: 1 },
+  { id: 'catch_4', name: 'FOUR OF US', desc: 'Catch all four pieces of static on one override.', stat: 'maxCaught', goal: 4, coins: 6 },
+  { id: 'grudge', name: 'SETTLED', desc: 'Catch the piece of static that last caught you.', stat: 'grudges', goal: 1 },
+  { id: 'dash_50', name: 'BURST TRANSMISSION', desc: 'Dash 50 times.', stat: 'dashes', goal: 50 },
+  { id: 'maze_5', name: 'HALFWAY TUNED', desc: 'Reach maze 5, QUANTUM SHIFT.', stat: 'bestMaze', goal: 5 },
+  { id: 'maze_10', name: 'THE LAIR', desc: 'Reach THE EYE\'S LAIR, maze 10.', stat: 'bestMaze', goal: 10 },
+  { id: 'restored', name: 'SIGNAL RESTORED', desc: 'Clear the tenth maze and beat the game.', stat: 'restored', goal: 1, coins: 10 },
+  { id: 'catches_50', name: 'NOISE FILTER', desc: 'Catch the static 50 times.', stat: 'catches', goal: 50, coins: 6 },
+  { id: 'packets_5000', name: 'BANDWIDTH', desc: 'Take 5,000 packets.', stat: 'packets', goal: 5000, coins: 8 },
+  { id: 'mazes_50', name: 'LONG TRANSMISSION', desc: 'Clear 50 mazes.', stat: 'mazes', goal: 50, coins: 10 },
+  { id: 'hard_restored', name: 'CLEAR RECEPTION', desc: 'Restore the signal on Hard.', stat: 'hardRestored', goal: 1, coins: 15 },
+  // secrets
+  { id: 'clean_restored', name: 'NOT A SCRATCH', desc: 'Restore the signal without losing a ball.', stat: 'cleanRestored', goal: 1, coins: 15, secret: true },
+  { id: 'second_lap', name: 'RERUN', desc: 'Keep going past the tenth maze and reach the eleventh.', stat: 'bestMaze', goal: 11, coins: 6, secret: true }
+];
+// `save` is the record of finished runs; `s` the run going on now, or null.
+export function achievementStats(save, s) {
+  const r = s ? s.stats : null;
+  const add = (k, live) => (save[k] || 0) + (r ? live || 0 : 0);
+  const most = (k, live) => Math.max(save[k] || 0, r ? live || 0 : 0);
+  return {
+    mazes: add('mazes', r && r.mazes), catches: add('catches', r && r.catches), closeCalls: add('closeCalls', r && r.closeCalls),
+    eyes: add('eyes', r && r.eyes), criticals: add('criticals', r && r.criticals), grudges: add('grudges', r && r.grudges),
+    dashes: add('dashes', r && r.dashes), packets: add('packets', r && r.packets),
+    bestChain: most('bestChain', s && s.bestChain), maxCaught: most('maxCaught', r && r.maxCaught), bestMaze: most('bestMaze', s && s.n),
+    // these three are counted by the page the moment the tenth maze clears
+    restored: save.restored || 0, hardRestored: save.hardRestored || 0, cleanRestored: save.cleanRestored || 0
+  };
+}
+// Folds the tenth maze being cleared into the record (the run may go on).
+export function recordRestore(save, s) {
+  save.restored++;
+  if (s.difficulty === 'hard') save.hardRestored++;
+  if (s.stats.ballsLost === 0) save.cleanRestored++;
+}
+
 // Fold a finished run into the record. Returns what was new.
 export function recordRun(save, s) {
   const r = runRecap(s);
-  const fresh = { best: r.score > save.best, maze: r.maze > save.bestMaze };
+  const bk = bestKey(s.difficulty);
+  const fresh = { best: r.score > save.best, maze: r.maze > save.bestMaze, bestHere: r.score > save[bk] };
   save.best = Math.max(save.best, r.score);
+  save[bk] = Math.max(save[bk], r.score);
   save.bestMaze = Math.max(save.bestMaze, r.maze);
+  save.packets += s.stats.packets;
+  save.closeCalls += s.stats.closeCalls;
+  save.dashes += s.stats.dashes;
+  save.criticals += s.stats.criticals;
+  save.grudges += s.stats.grudges;
+  save.bestChain = Math.max(save.bestChain, s.bestChain);
+  save.maxCaught = Math.max(save.maxCaught, s.stats.maxCaught);
   save.ballsLost += s.stats.ballsLost;
   save.caughtBy += s.stats.caughtBy;
   save.catches += s.stats.catches;
