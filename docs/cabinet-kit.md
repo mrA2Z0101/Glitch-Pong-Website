@@ -5,7 +5,8 @@
 - **Difficulty**: Easy, Medium and Hard, as in Glitch Pong.
 - **Achievements**: counters and goals, as Glitch Pong's are, paying coins.
 - **A guided first run**: Breakpoint's tutorial model, one step at a time.
-- **Their screens and pop-ups**: the difficulty picker, the achievements screen, the unlock toast and the tutorial panel, built into the page in that page's own colours and buttons.
+- **Levels and upgrades**: XP to level 30, and credits for an upgrade tree, as Glitch Pong's levels and Breakpoint's shop.
+- **Their screens and pop-ups**: the difficulty picker, the achievements screen, the upgrade screen, the unlock toast and the tutorial panel, built into the page in that page's own colours and buttons.
 
 The top half of the file is plain logic and runs under Node (`tests/cabinet-kit.test.mjs`). The bottom half (`mountKit`) only runs when a page calls it.
 
@@ -24,6 +25,17 @@ A game's list is `[{ id, name, desc, stat, goal, coins, secret }]`. `stat` names
 - "Erase what it keeps" in a cabinet's settings leaves its achievements alone. They pay coins, so erasing and earning them again would print money.
 - **Ids are saved. Never rename one.** Add new ones at the end.
 
+## Levels and upgrades
+
+Every run earns **XP** and **credits**, from the game's `runReward(run)`, scaled by the difficulty like the score. The game-over screen shows what was earned and any level gained.
+
+- **Levels** go to 30 (`LEVEL_MAX`). Level L takes `xpToNext(L)` = 250 × L^1.25 XP, so each takes a little longer than the last. Each game names them, three levels to a title.
+- **Credits** are the game's own, kept in its own save. Arcade coins are never spent on upgrades, so the prize counter's economy is untouched.
+- **The upgrade tree** is three branches of four (`UPGRADE_TREE` in the game's `rules.js`). A node can be bought once the one above it has a rank, and the n-th node of a branch needs player level 1, 3, 6 or 10 (`TIER_LEVELS`). Each rank costs `cost × 1.6^rank`.
+- Ranks are kept flat in the save as `up_<id>`, so the save export carries them.
+- **Upgrades in runs: On/Off** on the upgrade screen plays the game exactly as made, without losing what was bought.
+- Each game's tests check that a run with every upgrade at its top rank is still the same game: the bot still beats it, and nothing an upgrade does breaks a fairness rule.
+
 ## The guided first run
 
 Steps are `[{ id, text, touch, when(e), done(e, shown) }]`. `e` is whatever the game counts while the lesson runs; `shown` is how long the step has been up. A step shows once `when` holds and stays until `done`. A `filler` step only shows while nothing else has anything to say, and isn't counted in TUTORIAL n / total.
@@ -32,7 +44,7 @@ Each game runs it on the first run on Easy or Medium, from its first sector, and
 
 ## Adding the kit to another cabinet
 
-1. In `rules.js`: a `DIFFICULTY` table, `createRun({ difficulty })`, scores through the multiplier, `ACHIEVEMENTS`, `achievementStats`, and the new fields in the save.
+1. In `rules.js`: a `DIFFICULTY` table, `createRun({ difficulty, upgrades })`, scores through the multiplier, `ACHIEVEMENTS`, `achievementStats`, `UPGRADES`, `UPGRADE_TREE`, `runReward`, `levelTitle`, and the new fields in the save.
 2. In `game.js`: `mountKit({ screens, stage, sfx })`, `createAchievements(game, ACHIEVEMENTS, { store: achievementStore, pay })`, a check every half second in play and at the end of a run, the difficulty picker on Play, and the lesson.
 3. In `index.html`: the Achievements button, Settings → Tutorial, Pause → Skip the tutorial, and where the tutorial panel sits on that page.
 4. Add the game's id to `ACH_GAMES` in the kit and to the save export's entry in `glitchpong-site.js`.
