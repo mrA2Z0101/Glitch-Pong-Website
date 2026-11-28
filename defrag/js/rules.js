@@ -21,7 +21,7 @@
 // pieces appear there. Time is in seconds.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { difficultyOf, cleanDifficulty, levelFromXp } from '../../glitchcade-kit.js?v=kit-2';
+import { difficultyOf, cleanDifficulty, levelFromXp } from '../../glitchcade-kit.js?v=kit-3';
 
 export const COLS = 10;
 export const HIDDEN = 2;              // rows above the visible well, where pieces appear

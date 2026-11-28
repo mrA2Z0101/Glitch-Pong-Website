@@ -11,7 +11,7 @@ import {
   createRun, step, botInput, continueRun, heatMultiplier, pos, xy, idx, runRecap, recordRun,
   ACHIEVEMENTS, achievementStats, recordRestore, UPGRADES, UPGRADE_TREE, runReward, levelTitle
 } from './rules.js';
-import { createAchievements, createTutor, mountKit, achievementStore, difficultyOf, levelFromXp, ranksOf, buyUpgrade } from '../../glitchcade-kit.js?v=kit-2';
+import { createAchievements, createTutor, mountKit, achievementStore, difficultyOf, levelFromXp, ranksOf, buyUpgrade } from '../../glitchcade-kit.js?v=kit-3';
 import { STATIC_LINES, BALL_LINES, EXIT_FLICKER, AWAY_TITLE, pick } from './voice.js';
 import { Wallet, Save, Cabinet, Look, otherCabinets } from './wallet.js';
 import { createAudio } from './audio.js';

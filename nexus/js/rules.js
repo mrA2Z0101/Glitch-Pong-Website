@@ -16,7 +16,7 @@
 // of the hole. Angles are in radians, time in seconds.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { difficultyOf, cleanDifficulty, levelFromXp } from '../../glitchcade-kit.js?v=kit-2';
+import { difficultyOf, cleanDifficulty, levelFromXp } from '../../glitchcade-kit.js?v=kit-3';
 
 export const TAU = Math.PI * 2;
 

@@ -191,6 +191,80 @@ export function ranksOf(upgrades, save) {
   return out;
 }
 
+// ── RECORDED SOUND ──
+// Glitch Pong's own recorded effects (sounds/sfx), for the moments every
+// cabinet shares. A game plays them through its own Web Audio graph, so its
+// volume and mute apply; until a file has loaded, play() returns false and
+// the game falls back to its synthesized sound.
+export const SFX_DIR = '../sounds/sfx/';
+export const SAMPLES = {
+  hover: 'Button Hover.mp3',          // the pointer onto a button
+  start: 'Game Start.mp3',            // a run begins
+  over: 'Game Over.mp3',              // the last life, ball or backup
+  glitch: 'Glitch Pulse.mp3',         // a controlled glitch lands
+  dash: 'Dash Activation.mp3',        // the dash, or its cousin in each game
+  ready: 'Dash Cooldown Ready.mp3',   // ...charged again
+  trail: 'Dash Trail Movement.mp3',
+  near: 'Near Miss Sound.mp3',        // a close call
+  critical: 'Critical Moment (high heat + long rally).mp3',
+  score: 'Score Sound.mp3',           // a sector or maze cleared
+  teleport: 'Teleport Sound.mp3',     // something moved without crossing the space between
+  juke: 'Juke Sound.mp3',
+  combo: 'Combo Rally Build (if you add it).mp3',
+  crowd: 'Clapping Crowd.mp3',        // the game beaten
+  hit: 'Paddle Hit Sound.mp3',
+  wall: 'Wall Bounce Sound.mp3'
+};
+export function createSampler(ctx, dest, dir = SFX_DIR) {
+  const bufs = {}, asked = {};
+  const load = (name) => {
+    if (asked[name] || !SAMPLES[name] || !ctx) return;
+    asked[name] = true;
+    fetch(dir + encodeURIComponent(SAMPLES[name]))
+      .then((r) => { if (!r.ok) throw new Error(name); return r.arrayBuffer(); })
+      .then((b) => ctx.decodeAudioData(b)).then((b) => { bufs[name] = b; }).catch(() => {});
+  };
+  return {
+    preload(names = Object.keys(SAMPLES)) { names.forEach(load); },
+    has: (name) => !!bufs[name],
+    // { vol, rate, fade: seconds to fade out over (for the long ones) }
+    play(name, o = {}) {
+      load(name);
+      const b = bufs[name];
+      if (!b || !ctx) return false;
+      const src = ctx.createBufferSource(), g = ctx.createGain(), t = ctx.currentTime;
+      src.buffer = b;
+      src.playbackRate.value = o.rate || 1;
+      g.gain.setValueAtTime(o.vol === undefined ? 0.6 : o.vol, t);
+      if (o.fade) g.gain.setTargetAtTime(0.0001, t + Math.max(0, b.duration / (o.rate || 1) - o.fade), o.fade / 3);
+      src.connect(g); g.connect(dest);
+      src.start(t);
+      return true;
+    }
+  };
+}
+
+// ── THE COUNTDOWN ── Glitch Pong's own 3 · 2 · 1 · GO art (assets/, 16:9
+// frames with the glyph in the middle). drawCountdown draws it centred on
+// (x, y), `h` tall, and returns false until the picture has loaded.
+const COUNT_ART = {};
+export function countdownArt(key) {
+  if (typeof Image === 'undefined') return null;
+  if (!COUNT_ART[key]) { const im = new Image(); im.src = `../assets/${key}.png`; COUNT_ART[key] = im; }
+  return COUNT_ART[key];
+}
+export function drawCountdown(ctx, key, x, y, h, alpha = 1) {
+  const im = countdownArt(key);
+  if (!im || !im.complete || !im.naturalWidth) return false;
+  const w = h * im.naturalWidth / im.naturalHeight;
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.imageSmoothingEnabled = false;          // it's pixel art
+  ctx.drawImage(im, x - w / 2, y - h / 2, w, h);
+  ctx.restore();
+  return true;
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // THE PAGE — screens and pop-ups, in the cabinet's own style
 // ═══════════════════════════════════════════════════════════════════════════
@@ -275,7 +349,22 @@ export const achievementStore = {
 // Puts the kit's screens and pop-ups into the page. `screens` is the element
 // the page's .screen elements live in; `stage` the one the canvas is in.
 // The page's own show(id) switches to the new screens like any other.
-export function mountKit({ screens, stage, sfx = () => {} }) {
+export function mountKit({ screens, stage, sfx = () => {}, hover = null }) {
+  // the pointer onto a button makes Glitch Pong's hover sound (a mouse only:
+  // on a touch screen it would play with every tap)
+  if (hover) {
+    let lastHover = 0;
+    document.addEventListener('pointerover', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      const b = e.target && e.target.closest && e.target.closest('button, .kit-node');
+      if (!b || b.disabled || (e.relatedTarget && b.contains(e.relatedTarget))) return;
+      const now = performance.now();
+      if (now - lastHover < 70) return;
+      lastHover = now;
+      hover();
+    });
+  }
+  ['1', '2', '3', 'GO'].forEach(countdownArt);
   if (!document.getElementById('kitCss')) {
     const st = document.createElement('style');
     st.id = 'kitCss';

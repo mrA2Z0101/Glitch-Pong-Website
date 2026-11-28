@@ -12,7 +12,7 @@ import {
 } from './rules.js';
 import {
   createAchievements, createTutor, mountKit, achievementStore, difficultyOf, levelFromXp, ranksOf, buyUpgrade
-} from '../../glitchcade-kit.js?v=kit-2';
+} from '../../glitchcade-kit.js?v=kit-3';
 import { NULL_LINES, BALL_LINES, EXIT_FLICKER, AWAY_TITLE, pick } from './voice.js';
 import { Wallet, Save, Cabinet, Look, otherCabinets } from './wallet.js';
 import { createAudio } from './audio.js';
