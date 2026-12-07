@@ -22,6 +22,24 @@ html, body {
 // Tells the game there is no Glitchcade to go back to: it unlocks, hides or rewords
 // the few things that would otherwise need the arcade floor or another cabinet.
 window.GLITCH_PONG_STANDALONE = true;
+
+// Capacitor's iOS web view serves the app's own sound files without an HTTP status, so
+// fetch() reports status 0 and ok false although the whole file arrived. The game checks
+// ok before it decodes a sound effect, and with no fix every effect is silent (music is
+// an <audio> element and never notices). Hand such responses back as the 200 they are.
+(function () {
+  var nativeFetch = window.fetch;
+  if (typeof nativeFetch !== "function") return;
+  window.fetch = function () {
+    return nativeFetch.apply(this, arguments).then(function (response) {
+      // Only a readable answer from the app's own files; never an opaque cross-origin one.
+      if (response.status !== 0 || response.type !== "basic") return response;
+      return response.arrayBuffer().then(function (body) {
+        return new Response(body, { status: 200, headers: response.headers });
+      });
+    });
+  };
+})();
 </script>
 <!-- Online play is peer-to-peer in the app (there is no socket.io server to load). -->
 <script src="glitchpong-p2p.js?v=p2p-3"></script>
