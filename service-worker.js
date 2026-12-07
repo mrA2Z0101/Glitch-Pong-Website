@@ -1,5 +1,5 @@
-const SHELL_CACHE = "glitch-pong-shell-v55";
-const RUNTIME_CACHE = "glitch-pong-runtime-v55";
+const SHELL_CACHE = "glitch-pong-shell-v56";
+const RUNTIME_CACHE = "glitch-pong-runtime-v56";
 
 const SHELL_FILES = [
   "./",
@@ -34,7 +34,10 @@ const SHELL_FILES = [
   "./assets/boss_eye_neutral.png",
   "./assets/boss_eye_left.png?v=mobile-menu-16",
   "./assets/boss_eye_right.png?v=mobile-menu-16",
-  "./assets/boss_eye_neutral.png?v=mobile-menu-16"
+  "./assets/boss_eye_neutral.png?v=mobile-menu-16",
+  "./assets/left_eye_blink.png?v=mobile-menu-16",
+  "./assets/right_eye_blink.png?v=mobile-menu-16",
+  "./assets/straight_eye_blink.png?v=mobile-menu-16"
 ];
 
 self.addEventListener("install", (event) => {

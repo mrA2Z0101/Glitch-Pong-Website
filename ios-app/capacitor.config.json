@@ -1,0 +1,17 @@
+{
+  "appId": "io.github.mra2z0101.glitchpong",
+  "appName": "Glitch Pong",
+  "webDir": "www",
+  "backgroundColor": "#03040a",
+  "zoomEnabled": false,
+  "ios": {
+    "contentInset": "never",
+    "scrollEnabled": false,
+    "allowsLinkPreview": false
+  },
+  "plugins": {
+    "SystemBars": {
+      "hidden": true
+    }
+  }
+}

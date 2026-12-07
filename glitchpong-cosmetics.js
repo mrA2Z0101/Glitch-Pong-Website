@@ -50,6 +50,9 @@ const GlitchCosmetics = (function () {
   // Comes with an achievement (see ACHIEVEMENTS in glitchpong-site.js).
   const ach = (id, label) => ({ type: "achievement", id, label });
   const SECRET = { secret: true };
+  // Earned at another cabinet or the prize counter. The iPhone app ships Glitch Pong
+  // on its own (window.GLITCH_PONG_STANDALONE), so it leaves these out of the Store.
+  const ARCADE = { arcade: true };
 
   const PADDLE_SKINS = [
     item("default",      "NEON CORE",     "common",    FREE,                 "Factory-issue paddle. Clean, bright, reliable."),
@@ -66,11 +69,11 @@ const GlitchCosmetics = (function () {
     item("wireframe",    "WIREFRAME",     "epic",      arena("construct", 3),"A bare construct mesh with a scanning pulse and vertex nodes."),
     item("crackedscreen","CRACKED SCREEN","epic",      lvl(17),              "A new crack spreads each time you concede. It resets every match."),
     item("holofoil",     "HOLO FOIL",     "epic",      lvl(18),              "Iridescent trading-card foil that shifts colour as it moves."),
-    item("brickwork",    "BRICKWORK",     "epic",      stat("breakpointSectors", 10, "PURGE 10 SECTORS IN BREAKPOINT"), "Built from Breakpoint bricks that chip a little more with every hit."),
+    item("brickwork",    "BRICKWORK",     "epic",      stat("breakpointSectors", 10, "PURGE 10 SECTORS IN BREAKPOINT"), "Built from Breakpoint bricks that chip a little more with every hit.", ARCADE),
     item("eventhorizon", "EVENT HORIZON", "legendary", arena("blackhole", 5),"A light-swallowing core circled by a glowing accretion disk."),
     item("watcher",      "THE WATCHER",   "legendary", boss(3),              "An eye taken from the Surveillance Eye. It never stops tracking the ball."),
     item("goldcore",     "GOLDEN CORE",   "legendary", lvl(25),              "Polished gold with a travelling shine. For players who stuck around."),
-    item("shopkeeper",   "PRIZETRON",     "legendary", ach("prizes_all", "UNLOCK THE SOLD OUT ACHIEVEMENT"), "PRIZETRON-80's chrome chassis and LED visor. He insisted.", SECRET)
+    item("shopkeeper",   "PRIZETRON",     "legendary", ach("prizes_all", "UNLOCK THE SOLD OUT ACHIEVEMENT"), "PRIZETRON-80's chrome chassis and LED visor. He insisted.", { secret: true, arcade: true })
   ];
 
   const BALL_TRAILS = [
@@ -212,7 +215,7 @@ const GlitchCosmetics = (function () {
     item("runner",        "GLITCH RUNNER",  "common",    lvl(7),  "For players who have found their feet."),
     item("rallyking",     "RALLY KING",     "rare",      stat("longestRally", 30, "LAND A 30-HIT RALLY"), "For players who refuse to let the ball die."),
     item("netrunner",     "NETRUNNER",      "rare",      stat("onlineWins", 1, "WIN AN ONLINE MATCH"), "For winning a match against another human over the wire."),
-    item("brickbreaker",  "BRICK BREAKER",  "rare",      stat("breakpointSectors", 25, "PURGE 25 SECTORS IN BREAKPOINT"), "For players who moonlight at the Breakpoint cabinet."),
+    item("brickbreaker",  "BRICK BREAKER",  "rare",      stat("breakpointSectors", 25, "PURGE 25 SECTORS IN BREAKPOINT"), "For players who moonlight at the Breakpoint cabinet.", ARCADE),
     item("breach",        "SYSTEM BREACH",  "rare",      lvl(20), "For players the system has started to notice."),
     item("eyewitness",    "EYE WITNESS",    "epic",      boss(2), "For players who looked back at the Eye."),
     item("highroller",    "HIGH ROLLER",    "epic",      coins(90), "For players with coins to burn."),
@@ -256,6 +259,13 @@ const GlitchCosmetics = (function () {
     title:     { label: "TITLES",         noun: "TITLE", mastery: false, shuffle: false },
     plate:     { label: "NAMEPLATES",     noun: "NAMEPLATE", mastery: false, shuffle: false }
   };
+  if (typeof window !== "undefined" && window.GLITCH_PONG_STANDALONE) {
+    // In place: the lists above are also used directly.
+    SLOTS.forEach(slot => {
+      const list = CATALOG[slot];
+      for (let i = list.length - 1; i >= 0; i--) if (list[i].arcade) list.splice(i, 1);
+    });
+  }
   SLOTS.forEach(slot => CATALOG[slot].forEach(it => { it.slot = slot; }));
 
   // Matching sets. Equip every piece on one side and that side gets the bonus.
