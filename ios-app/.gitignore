@@ -1,0 +1,7 @@
+# Installed by `npm install`
+node_modules/
+
+# Built by `npm run build` from the game files in the repository root
+www/
+
+.DS_Store

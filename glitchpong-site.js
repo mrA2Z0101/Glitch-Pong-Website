@@ -36,6 +36,12 @@ function resolveAssetPath(path) {
   return path;
 }
 
+// True in the iPhone app (ios-app/), where Glitch Pong ships on its own with no arcade
+// floor, prize counter or other cabinets. The page sets it before this script loads.
+const GLITCH_STANDALONE = !!window.GLITCH_PONG_STANDALONE;
+// There the Eye's Lair opens after this many Eye survivals, not the arcade's Eye Gauntlet.
+const STANDALONE_LAIR_SURVIVALS = 5;
+
 
 // ═══════════════════════════════════════════════════════════════════════════
 // GLITCH PONG — XP & LEVEL PROGRESSION SYSTEM v1.0
@@ -479,7 +485,7 @@ const GlitchAchievements = (function() {
     { id: "level_10",     name: "SIGNAL SURGE",     desc: "Reach level 10.",                                stat: "level",           goal: 10 },
     { id: "level_25",     name: "GLITCH MASTER",    desc: "Reach level 25.",                                stat: "level",           goal: 25 },
     { id: "coins_100",    name: "HIGH SCORE",       desc: "Earn 100 Glitchcade coins.",                     stat: "coinsEarned",     goal: 100 },
-    { id: "prizes_3",     name: "COLLECTOR",        desc: "Redeem 3 prizes at the Glitchcade prize counter.", stat: "prizes",        goal: 3 },
+    { id: "prizes_3",     name: "COLLECTOR",        desc: "Redeem 3 prizes at the Glitchcade prize counter.", stat: "prizes",        goal: 3, arcade: true },
     { id: "online_win",   name: "HANDSHAKE",        desc: "Win an online match.",                           stat: "onlineWins",      goal: 1 },
     { id: "mastery_1",    name: "TRUE COLOURS",     desc: "Master a cosmetic: win 25 matches with it equipped.", stat: "cosmeticsMastered", goal: 1 },
     // These two each come with a secret cosmetic (see glitchpong-cosmetics.js).
@@ -487,8 +493,9 @@ const GlitchAchievements = (function() {
     { id: "boss_10",      name: "STARING CONTEST",  desc: "Survive the Eye 10 times.",                      stat: "bossSurvivals",   goal: 10, secret: true },
     // goal = the number of prizes on the counter (PRIZES in glitchcade.js: 12 today).
     // tests/achievements-prizes.test.mjs fails if the two drift apart.
-    { id: "prizes_all",   name: "SOLD OUT",         desc: "Redeem every prize at the Glitchcade prize counter.", stat: "prizes",     goal: 12, secret: true }
-  ];
+    { id: "prizes_all",   name: "SOLD OUT",         desc: "Redeem every prize at the Glitchcade prize counter.", stat: "prizes",     goal: 12, secret: true, arcade: true }
+  // `arcade` marks the ones that need the prize counter. The iPhone app has no arcade, so it leaves them out.
+  ].filter((a) => !(GLITCH_STANDALONE && a.arcade));
 
   const ID_RE = /^[a-z0-9_-]{1,40}$/i;
   let store = read();
@@ -2590,6 +2597,8 @@ function injectGameById(gameId, options = {}) {
     // THE EYE'S LAIR is the reward for clearing the Eye Gauntlet in the arcade
     // (cabinet 11). The arcade keeps that count in its own save.
     function eyeGauntletCleared() {
+      // The iPhone app has no arcade, so there the lair is earned from the Eye itself.
+      if (GLITCH_STANDALONE) return (GlitchProgression.data.bossSurvivals || 0) >= STANDALONE_LAIR_SURVIVALS;
       try {
         const floor = JSON.parse(localStorage.getItem("glitchcade_floor_v1") || "null");
         return !!(floor && floor.gauntlet && floor.gauntlet.clears > 0);
@@ -4186,7 +4195,7 @@ function injectGameById(gameId, options = {}) {
     function showCoinReward(wallet) {
       const el = document.createElement("div");
       el.className = "gp-coin-reward";
-      el.innerHTML = `<b>+${GlitchcadeWallet.COINS_PER_WIN} COINS</b><span>${wallet.coins} total // redeem prizes at the Glitchcade prize counter</span>`;
+      el.innerHTML = `<b>+${GlitchcadeWallet.COINS_PER_WIN} COINS</b><span>${wallet.coins} total // ${GLITCH_STANDALONE ? "spend them in the cosmetic locker" : "redeem prizes at the Glitchcade prize counter"}</span>`;
       el.style.cssText = [
         "position:absolute", "left:50%", "top:max(64px, calc(env(safe-area-inset-top) + 56px))",
         "transform:translate(-50%,-12px)", "z-index:2147483647", "pointer-events:none",
@@ -7765,7 +7774,7 @@ function injectGameById(gameId, options = {}) {
         name:     "THE EYE'S LAIR",
         subtitle: "It Is Always Watching // It Comes Sooner",
         desc:     "The Eye fills the court and follows the ball all match. Here it arrives at 70% Heat.",
-        tags:     ["The Eye", "Early Arrival", "Gauntlet Reward"],
+        tags:     ["The Eye", "Early Arrival", GLITCH_STANDALONE ? "Survivor Reward" : "Gauntlet Reward"],
         accent:   "#d06bff",
         gradient: "linear-gradient(135deg,rgba(14,4,18,0.97) 0%,rgba(48,8,52,0.82) 100%)",
         hasOverlay: false,
@@ -11142,17 +11151,17 @@ function injectGameById(gameId, options = {}) {
       const box = "width:100%;box-sizing:border-box;min-height:74px;margin-top:10px;padding:9px 10px;border-radius:10px;border:1px solid rgba(103,239,255,.25);background:rgba(2,6,14,.85);color:#cfefff;font:11px/1.45 monospace;resize:vertical;word-break:break-all;";
       body.innerHTML = `
         <div style="padding:11px 13px;margin-bottom:14px;border-left:2px solid #71efff;background:rgba(103,239,255,.05);font:11px/1.65 monospace;color:rgba(232,244,255,.75);">
-          Move your progress to another browser or device. A save holds your level, XP, perks, stats, achievements, Glitchcade coins and prizes, and your settings.
+          Move your progress to another ${GLITCH_STANDALONE ? "device or to the website" : "browser or device"}. A save holds your level, XP, perks, stats, achievements, ${GLITCH_STANDALONE ? "coins" : "Glitchcade coins and prizes"}, and your settings.
         </div>
         <div style="font:bold 11px monospace;letter-spacing:.11em;color:#71efff;margin-bottom:8px;">EXPORT</div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;">${btn("gp-save-download", "DOWNLOAD SAVE FILE", "#71efff")}${btn("gp-save-copy", "COPY SAVE CODE", "#71efff")}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">${GLITCH_STANDALONE ? "" : btn("gp-save-download", "DOWNLOAD SAVE FILE", "#71efff")}${btn("gp-save-copy", "COPY SAVE CODE", "#71efff")}</div>
         <textarea id="gp-save-code-out" readonly aria-label="Your save code" style="${box}display:none;"></textarea>
         <div style="font:bold 11px monospace;letter-spacing:.11em;color:#ffd166;margin:18px 0 8px;">IMPORT</div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;">${btn("gp-save-load", "LOAD SAVE FILE", "#ffd166")}${btn("gp-save-import-code", "IMPORT PASTED CODE", "#ffd166")}</div>
         <input type="file" id="gp-save-file" accept=".json,application/json,text/plain" style="display:none;">
         <textarea id="gp-save-code-in" aria-label="Paste a save code" placeholder="Paste a save code here, then press IMPORT PASTED CODE." spellcheck="false" style="${box}"></textarea>
         <div id="gp-save-confirm" style="display:none;margin-top:12px;padding:12px 13px;border:1px solid rgba(255,143,171,.45);border-radius:12px;background:rgba(255,79,216,.06);">
-          <div style="font:bold 11px monospace;letter-spacing:.1em;color:#ff8fab;">REPLACE THE SAVE IN THIS BROWSER?</div>
+          <div style="font:bold 11px monospace;letter-spacing:.1em;color:#ff8fab;">REPLACE THE SAVE ${GLITCH_STANDALONE ? "ON THIS DEVICE" : "IN THIS BROWSER"}?</div>
           <div id="gp-save-summary" style="margin-top:6px;font:11px/1.6 monospace;color:rgba(235,245,255,.8);"></div>
           <div style="margin-top:4px;font:10px/1.5 monospace;color:rgba(235,245,255,.55);">Your current progress here will be overwritten. Export it first if you want to keep it.</div>
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">${btn("gp-save-confirm-yes", "REPLACE MY SAVE", "#ff8fab")}${btn("gp-save-confirm-no", "CANCEL", "#9fb4c6")}</div>
@@ -11160,7 +11169,8 @@ function injectGameById(gameId, options = {}) {
         <div id="gp-save-status" role="status" aria-live="polite" style="min-height:18px;margin-top:10px;font:11px/1.5 monospace;"></div>`;
 
       const $ = (id) => body.querySelector("#" + id);
-      $("gp-save-download").addEventListener("click", () => {
+      // The app's web view can't save a download, so the app offers the save code only.
+      if (!GLITCH_STANDALONE) $("gp-save-download").addEventListener("click", () => {
         try {
           const blob = new Blob([GlitchSave.toJSON()], { type: "application/json" });
           const url = URL.createObjectURL(blob);
@@ -11180,7 +11190,8 @@ function injectGameById(gameId, options = {}) {
         let copied = false;
         try { await navigator.clipboard.writeText(code); copied = true; } catch (e) {}
         if (!copied) { out.focus(); out.select(); }
-        setSaveStatus(copied ? "Save code copied. Paste it into IMPORT on the other browser." : "Select the code below and copy it, then paste it into IMPORT on the other browser.", "ok");
+        const other = GLITCH_STANDALONE ? "device" : "browser";
+        setSaveStatus(copied ? `Save code copied. Paste it into IMPORT on the other ${other}.` : `Select the code below and copy it, then paste it into IMPORT on the other ${other}.`, "ok");
       });
       $("gp-save-load").addEventListener("click", () => $("gp-save-file").click());
       $("gp-save-file").addEventListener("change", (e) => {
@@ -11213,6 +11224,7 @@ function injectGameById(gameId, options = {}) {
       pendingImport = result.save;
       const sm = result.summary;
       const parts = [`LEVEL ${sm.level}`, `${sm.wins} WINS / ${sm.matches} MATCHES`, `${sm.coins} COINS`, `${sm.prizes} PRIZES`, `${sm.achievements} ACHIEVEMENTS`];
+      if (GLITCH_STANDALONE) parts.splice(3, 1);   // no prize counter in the app
       if (sm.exportedAt) parts.push(`EXPORTED ${sm.exportedAt.toLocaleDateString()}`);
       body.querySelector("#gp-save-summary").textContent = parts.join("  ·  ");
       confirmBox.style.display = "block";
@@ -11881,7 +11893,7 @@ function injectGameById(gameId, options = {}) {
         </div>
         <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;">${["left","right"].map(side => { const player = lobby.players.find(item => item.side === side); const color = side === "left" ? "#71efff" : "#ff8fab"; return `<div style="padding:12px;border:1px solid ${color}55;border-radius:11px;background:${color}12;text-align:center;"><div style="font:10px monospace;color:${color};">${side.toUpperCase()} PLAYER</div>${player ? `<canvas data-lobby-plate="${side}" role="img" aria-label="${escapeHtml(player.nickname)}" style="display:block;width:100%;height:46px;margin-top:5px;"></canvas>` : `<div style="margin-top:5px;font:bold 14px monospace;color:#eafcff;">WAITING...</div>`}<div style="margin-top:3px;font:9px monospace;color:${player && player.connected ? "#8ff5b1" : "#ffb0ba"};">${player && player.connected ? "CONNECTED" : "OFFLINE"}</div></div>`; }).join("")}</div>
         <div id="gp-lobby-status" style="min-height:18px;margin:13px 0 4px;text-align:center;color:#ffb1c5;font:10px monospace;">${hasOpponent ? "OPPONENT CONNECTED // HOST MAY START" : "WAITING FOR OPPONENT..."}</div>
-        ${host && onlineState.session.p2p ? `<div style="margin:0 0 6px;text-align:center;color:#8aa9bd;font:10px monospace;letter-spacing:.04em;">YOUR BROWSER IS RUNNING THIS GAME // KEEP THIS TAB OPEN AND IN FRONT</div>` : ""}
+        ${host && onlineState.session.p2p ? `<div style="margin:0 0 6px;text-align:center;color:#8aa9bd;font:10px monospace;letter-spacing:.04em;">${GLITCH_STANDALONE ? "YOUR PHONE IS RUNNING THIS GAME // KEEP THE APP OPEN AND THE SCREEN ON" : "YOUR BROWSER IS RUNNING THIS GAME // KEEP THIS TAB OPEN AND IN FRONT"}</div>` : ""}
         <div class="gp-online-button-row" style="display:flex;gap:9px;margin-top:10px;">${host ? `<button data-lobby-start ${hasOpponent ? "" : "disabled"} style="flex:1;padding:12px;border:1px solid rgba(103,239,255,.50);border-radius:10px;background:rgba(103,239,255,.10);color:#8ff5ff;font:bold 12px monospace;cursor:${hasOpponent ? "pointer" : "not-allowed"};opacity:${hasOpponent ? 1 : .4};">START MATCH</button><button data-lobby-lock style="padding:12px;border:1px solid rgba(255,209,102,.42);border-radius:10px;background:rgba(255,209,102,.07);color:#ffe1a0;font:bold 11px monospace;cursor:pointer;">LOCK</button>` : ""}<button data-lobby-back style="padding:12px 17px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:rgba(255,255,255,.03);color:#9ab2c4;font:bold 11px monospace;cursor:pointer;">BACK</button></div>`;
       drawLobbyPlates(lobby);
       const start = onlineLobbyPanel.querySelector("[data-lobby-start]"); if (start) start.addEventListener("click", () => onlineState.socket.emit("host:start"));
@@ -12715,7 +12727,7 @@ function injectGameById(gameId, options = {}) {
               color:${accentSolid};margin-bottom:10px;
               text-shadow:0 0 14px ${arenaRgba(a, 0.4)};">${a.name}</div>
             <div style="font-size:10px;line-height:1.7;color:${textSub};letter-spacing:.04em;">
-              ${locked ? "LOCKED<br>CLEAR THE EYE GAUNTLET" : a.subtitle.replace(" // ", "<br>")}
+              ${locked ? (GLITCH_STANDALONE ? `LOCKED<br>SURVIVE THE EYE ${STANDALONE_LAIR_SURVIVALS} TIMES` : "LOCKED<br>CLEAR THE EYE GAUNTLET") : a.subtitle.replace(" // ", "<br>")}
             </div>
             ${isSel ? `<div style="font-size:10px;line-height:1.6;margin-top:10px;
               color:rgba(200,240,220,0.55);letter-spacing:.02em;">${a.desc}</div>` : ""}
@@ -12772,7 +12784,12 @@ function injectGameById(gameId, options = {}) {
             // Say how to open it, rather than doing nothing.
             triggerMenuGlitch();
             const hint = arenaPanel.querySelector(".gp-arena-hint");
-            if (hint) { hint.textContent = "THE EYE'S LAIR OPENS WHEN YOU CLEAR THE EYE GAUNTLET: ARCADE, STAFF ONLY ROOM, CABINET 11"; hint.style.color = "#d06bff"; }
+            if (hint) {
+              hint.textContent = GLITCH_STANDALONE
+                ? `THE EYE'S LAIR OPENS WHEN YOU HAVE SURVIVED THE EYE ${STANDALONE_LAIR_SURVIVALS} TIMES (${Math.min(STANDALONE_LAIR_SURVIVALS, GlitchProgression.data.bossSurvivals || 0)}/${STANDALONE_LAIR_SURVIVALS})`
+                : "THE EYE'S LAIR OPENS WHEN YOU CLEAR THE EYE GAUNTLET: ARCADE, STAFF ONLY ROOM, CABINET 11";
+              hint.style.color = "#d06bff";
+            }
             return;
           }
           _arenaSelectedIdx = i;

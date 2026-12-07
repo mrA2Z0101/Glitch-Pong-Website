@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#03040a">
+<title>Glitch Pong</title>
+<!-- Glitch Pong on its own, for the iPhone app. There is no arcade around it: the
+     game's main menu is the first and last screen. build-www.mjs copies this page
+     and the files it loads into www/, which Capacitor packs into the app. -->
+<style>
+html, body {
+  margin: 0; height: 100%; overflow: hidden; background: #03040a;
+  overscroll-behavior: none;
+  -webkit-user-select: none; user-select: none;
+  -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+}
+</style>
+</head>
+<body>
+<script>
+// Tells the game there is no Glitchcade to go back to: it unlocks, hides or rewords
+// the few things that would otherwise need the arcade floor or another cabinet.
+window.GLITCH_PONG_STANDALONE = true;
+</script>
+<!-- Online play is peer-to-peer in the app (there is no socket.io server to load). -->
+<script src="glitchpong-p2p.js?v=p2p-3"></script>
+<script src="glitchpong-cosmetics.js"></script>
+<script src="glitchpong-arenas.js"></script>
+<script src="glitchpong-ai.js"></script>
+<script src="glitchcade-power.js"></script>
+<!-- With no arcade or landing page on this page, the game starts itself. -->
+<script src="glitchpong-site.js"></script>
+</body>
+</html>
