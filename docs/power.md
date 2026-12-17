@@ -27,6 +27,8 @@ It also turns on by itself, without touching the stored switch, when the browser
 
 Glitch Pong is the exception: its physics is counted in frames (the ball moves `vx` per frame, cooldowns tick down by one), so it is built for 60 a second and battery saver does not slow it. The cap there only stops a 90, 120 or 144 Hz display from running the game faster than designed.
 
+The other direction needed handling too. An iPhone in Low Power Mode draws 30 frames a second whatever the page asks for, which played a whole match at half speed. `frameStepsFor()` in `glitchpong-site.js` watches the gap between drawn frames during a local match: once it has stayed above 25 ms for 30 frames, each drawn frame plays the match frames that are owed (two at most), so the match keeps real time anywhere from 30 to 60 frames a second. It steps back to one after three quick frames, and it never switches on while a single pass of the loop takes 10 ms or more, so a phone that is slow because the game is heavy is not handed twice the work. Menus, the pause screen and online matches are left alone. `tests/mobile-play.test.mjs` covers it.
+
 To change a rate, edit `fpsFor()` and the `wantFps()` function beside each loop (`glitchcade.js`, `breakpoint/js/game.js`, `loopFps()` in `glitchpong-site.js`). `tests/power.test.mjs` checks the pacer on 60, 90, 120 and 144 Hz and that saving is never busier than not saving.
 
 ## The arcade
