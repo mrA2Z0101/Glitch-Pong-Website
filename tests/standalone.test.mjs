@@ -74,3 +74,13 @@ test('the app page loads only scripts that the build copies', () => {
   // Left out on purpose: the arcade, the admin panel and the socket.io server script.
   assert.ok(!/glitchcade\.js|glitchpong-admin|socket\.io/.test(scripts.join(' ')));
 });
+
+test('the app page repairs the status-0 answers its web view gives for sound files', () => {
+  // Capacitor on iOS serves local mp3 files with no HTTP status. Without this the game's
+  // response.ok check fails and every sound effect is silent on a real iPhone, which no
+  // browser run of the page would show.
+  const page = read('ios-app/src/index.html');
+  assert.match(page, /window\.fetch = function/);
+  assert.match(page, /response\.status !== 0/);
+  assert.ok(page.indexOf('window.fetch = function') < page.indexOf('<script src="glitchpong-site.js"'), 'installed before the game loads');
+});
