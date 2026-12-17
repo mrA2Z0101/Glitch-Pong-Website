@@ -21,6 +21,7 @@ const SCRIPTS = [
   "glitchpong-arenas.js",
   "glitchpong-ai.js",
   "glitchcade-power.js",
+  "glitchpong-cloud.js",
   "glitchpong-site.js"
 ];
 
