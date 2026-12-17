@@ -77,7 +77,7 @@ test('online, every way of moving a paddle reaches the referee', () => {
   // touch: the shared direction helper sends it, and a touch anywhere is yours
   const helper = site.match(/function applyP1Dir\(dir\) \{[\s\S]*?\n    \}/);
   assert.ok(helper && /onlineSendInput\(/.test(helper[0]), 'touch movement is sent');
-  assert.ok(/\(onlineState\.active \|\| t\.clientX < canvas\.width \* P1_ZONE_X\) && !p1Touch/.test(site), 'the whole screen controls your paddle online');
+  assert.ok(/\(onlineState\.active \|\| !twoPlayerMode \|\| t\.clientX < canvas\.width \* P1_ZONE_X\) && !p1Touch/.test(site), 'the whole screen controls your paddle online');
   // keyboard: both pairs of movement keys
   const keys = site.match(/if \(onlineState\.active\) \{\s*if \(code === keyBindings\.p1Up \|\| code === keyBindings\.p2Up\)[\s\S]*?return;\s*\}/);
   assert.ok(keys, 'W/S and the arrow keys both move your paddle');

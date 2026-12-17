@@ -2133,12 +2133,14 @@ function injectGameById(gameId, options = {}) {
     // while allowing the arena background to remain truly edge-to-edge.
     let safeInsetLeft = 0;
     let safeInsetRight = 0;
+    let safeInsetBottom = 0;   // the home indicator's strip
     const safeAreaProbe = document.createElement("div");
     safeAreaProbe.setAttribute("aria-hidden", "true");
     safeAreaProbe.style.cssText = [
       "position:absolute", "inset:0", "visibility:hidden", "pointer-events:none",
       "padding-left:env(safe-area-inset-left, 0px)",
-      "padding-right:env(safe-area-inset-right, 0px)"
+      "padding-right:env(safe-area-inset-right, 0px)",
+      "padding-bottom:env(safe-area-inset-bottom, 0px)"
     ].join(";");
     overlay.appendChild(safeAreaProbe);
 
@@ -2146,12 +2148,24 @@ function injectGameById(gameId, options = {}) {
       if (!isMobileDevice) {
         safeInsetLeft = 0;
         safeInsetRight = 0;
+        safeInsetBottom = 0;
         return;
       }
       const safeStyle = getComputedStyle(safeAreaProbe);
       const maxInset = Math.max(0, canvas.width * 0.12);
       safeInsetLeft = Math.min(maxInset, Math.max(0, parseFloat(safeStyle.paddingLeft) || 0));
       safeInsetRight = Math.min(maxInset, Math.max(0, parseFloat(safeStyle.paddingRight) || 0));
+      safeInsetBottom = Math.min(canvas.height * 0.1, Math.max(0, parseFloat(safeStyle.paddingBottom) || 0));
+    }
+
+    // Where the Heat and XP bars go: clear of the rounded corners and the notch
+    // at the sides, and lifted off the home indicator at the bottom.
+    function hudBarFrame() {
+      return {
+        x: 20 + safeInsetLeft,
+        w: Math.max(40, canvas.width - 40 - safeInsetLeft - safeInsetRight),
+        lift: Math.max(0, safeInsetBottom - 6)
+      };
     }
 
     refreshGameplaySafeArea();
@@ -2164,6 +2178,9 @@ function injectGameById(gameId, options = {}) {
         #__glitchcade_overlay.gp-mobile-ui { touch-action:auto !important; }
         #__glitchcade_overlay.gp-mobile-ui canvas { touch-action:none !important; }
         .gp-mobile-ui .gp-mobile-panel {
+          /* Padding counts inside the size: without this the lobby panels came */
+          /* out taller and wider than the screen and lost their edges. */
+          box-sizing:border-box !important;
           width:calc(100% - 16px) !important;
           max-width:760px !important;
           max-height:calc(100% - 12px) !important;
@@ -2203,10 +2220,34 @@ function injectGameById(gameId, options = {}) {
         .gp-mobile-ui #gp-achievements-action { right:6.75% !important; top:calc(4.2% + 52px) !important; }
         .gp-mobile-ui #gp-achievements-list { grid-template-columns:1fr !important; }
         .gp-mobile-ui #gp-exit-action { left:2.5% !important; }
+        .gp-mobile-ui #gp-mode-back-action { left:2.5% !important; }
+        /* Out of the middle, where it sat on top of the PLAYER 2 button. */
+        .gp-mobile-ui #gp-custom-action {
+          left:auto !important;
+          right:2.5% !important;
+          transform:none !important;
+          min-height:44px !important;
+        }
+        /* BACK stays on screen: a phone has no Esc key, and these panels scroll */
+        /* a long way (the Store lists every cosmetic) before the button. */
+        .gp-mobile-ui #gp-settings-panel > button[aria-label="Back"],
+        .gp-mobile-ui #gp-store-panel > button[aria-label="Store Back"],
+        .gp-mobile-ui #gp-stats-panel > button[aria-label="Stats Back"],
+        .gp-mobile-ui #gp-achievements-panel > button[aria-label="Achievements Back"] {
+          position:sticky;
+          bottom:-12px;
+          z-index:5;
+          width:100%;
+          margin:12px 0 0 !important;
+          background:rgb(9,16,30) !important;
+          box-shadow:0 -10px 14px rgba(5,9,18,.92);
+        }
         .gp-mobile-ui #gp-pause-menu button { min-width:44px; min-height:44px; }
         .gp-mobile-ui #gp-tab-bar {
           display:grid !important;
-          grid-template-columns:repeat(2,minmax(0,1fr)) !important;
+          /* One row on a phone held sideways: three rows of tabs left the */
+          /* settings themselves less than half of the screen. */
+          grid-template-columns:repeat(auto-fit,minmax(96px,1fr)) !important;
           gap:6px !important;
           position:sticky;
           top:-12px;
@@ -2675,6 +2716,7 @@ function injectGameById(gameId, options = {}) {
     const missMemory = { left: [], right: [] };
     // Wall-stuck detection: if wall bounce fires twice within 1 second, teleport the ball
     let lastWallBounceTime = 0;
+    const STUCK_REFERENCE_HEIGHT = 720;   // the court height the one-second stuck-ball window was tuned for
 
     // ── Key Bindings ──────────────────────────────────────────────────────
     const KB_STORAGE = "glitchPong_keyBindings_v1";
@@ -2798,6 +2840,17 @@ function injectGameById(gameId, options = {}) {
     };
 
     const keys = { w:false, s:false, up:false, down:false };
+    let p1Touch = null; // the finger moving P1's paddle
+    let p2Touch = null; // the finger moving P2's paddle in local multiplayer
+
+    // Let go of both paddles: used when the match pauses or the app leaves the
+    // screen, where the keyup or touchend that would do it may never come.
+    function releaseHeldControls() {
+      const wasSteering = !!p1Touch || keys.w || keys.s;
+      keys.w = false; keys.s = false; keys.up = false; keys.down = false;
+      p1Touch = null; p2Touch = null;
+      if (wasSteering && onlineState.active) onlineSendInput("stop");
+    }
 
     // Cosmetic-only paddle palettes. These neon values were picked to retain
     // contrast against the Classic, Matrix, and Construct arena palettes.
@@ -3146,6 +3199,8 @@ function injectGameById(gameId, options = {}) {
       const prewarmedFiles = new Set();
       let nexusHum = null;
       let visibilitySuspended = false;
+      let musicInterrupted = false;     // the music was playing when the app went to the background
+      let musicResumePending = false;   // ...and could not be restarted without a tap
       let sfxContext = null;
       const sfxBuffers = new Map();
       const sfxBufferPromises = new Map();
@@ -3185,10 +3240,16 @@ function injectGameById(gameId, options = {}) {
         }
       }
 
+      // iOS parks a context as "interrupted" (a call, Siri, the app switcher),
+      // not "suspended", so anything that is neither running nor closed needs waking.
+      function contextNeedsResume(ctx) {
+        return !!ctx && ctx.state !== "running" && ctx.state !== "closed";
+      }
+
       function unlockSfxFromGesture() {
         const ctx = ensureSfxContext();
         if (!ctx) return;
-        if (ctx.state === "suspended") ctx.resume().catch(() => {});
+        if (contextNeedsResume(ctx)) ctx.resume().catch(() => {});
         try {
           const source = ctx.createBufferSource();
           source.buffer = ctx.createBuffer(1, 1, ctx.sampleRate || 22050);
@@ -3225,7 +3286,7 @@ function injectGameById(gameId, options = {}) {
       function playMobileSfx(key, { volume = 0.45, playbackRate = 1 } = {}) {
         const ctx = ensureSfxContext();
         if (!ctx) return false;
-        if (ctx.state === "suspended") ctx.resume().catch(() => {});
+        if (contextNeedsResume(ctx)) ctx.resume().catch(() => {});
         const launch = (buffer) => {
           if (!buffer || !sfxEnabled || ctx.state !== "running") return;
           try {
@@ -3271,6 +3332,8 @@ function injectGameById(gameId, options = {}) {
       }
 
       function stopCurrentMusic(resetTime = true) {
+        musicInterrupted = false;
+        musicResumePending = false;
         if (!currentMusic) return;
         currentMusic.pause();
         if (resetTime) {
@@ -3319,7 +3382,7 @@ function injectGameById(gameId, options = {}) {
         }
         const hum = ensureNexusHum();
         if (!hum) return;
-        if (hum.ctx.state === "suspended") hum.ctx.resume().catch(() => {});
+        if (contextNeedsResume(hum.ctx)) hum.ctx.resume().catch(() => {});
         const now = hum.ctx.currentTime || 0;
         const roar = Math.max(0, (heatRatio - 0.72) / 0.28);
         const pulse = 0.5 + Math.sin(performance.now() * (0.0025 + heatRatio * 0.004)) * 0.5;
@@ -3335,6 +3398,8 @@ function injectGameById(gameId, options = {}) {
       function playMusicSource(file, key, volume = 0.22, { restart = false } = {}) {
         if (!musicEnabled || !file) return;
         visibilitySuspended = false;
+        musicInterrupted = false;
+        musicResumePending = false;
         if (currentMusic && currentMusicKey === key) {
           currentMusic.loop = true;
           currentMusic.volume = volume;
@@ -3364,6 +3429,7 @@ function injectGameById(gameId, options = {}) {
 
       function primeFromGesture() {
         if (isMobileDevice) unlockSfxFromGesture();
+        if (musicResumePending && !visibilitySuspended) resumeInterruptedMusic();
         if (primed) return;
         primed = true;
 
@@ -3419,7 +3485,7 @@ function injectGameById(gameId, options = {}) {
             synthContext = new AudioCtx();
             window.__glitchPongAudioContext = synthContext;
           }
-          if (synthContext.state === "suspended") synthContext.resume().catch(() => {});
+          if (contextNeedsResume(synthContext)) synthContext.resume().catch(() => {});
           return synthContext;
         } catch (error) {
           return null;
@@ -3687,7 +3753,9 @@ function injectGameById(gameId, options = {}) {
       }
 
       function suspendForVisibility() {
+        if (!visibilitySuspended) musicInterrupted = !!(currentMusic && !currentMusic.paused);
         visibilitySuspended = true;
+        musicResumePending = false;
         if (currentMusic) currentMusic.pause();
         transientAudios.forEach((audio) => {
           audio.pause();
@@ -3702,14 +3770,33 @@ function injectGameById(gameId, options = {}) {
         }
       }
 
+      // Restart the music the background interrupted. A phone may refuse without
+      // a tap; then the next tap (primeFromGesture) tries again.
+      function resumeInterruptedMusic() {
+        musicResumePending = false;
+        if (!musicInterrupted) return;
+        musicInterrupted = false;
+        const audio = currentMusic;
+        if (!audio || !musicEnabled || !audio.paused) return;
+        const attempt = audio.play();
+        if (attempt && attempt.catch) {
+          attempt.catch(() => {
+            if (currentMusic === audio && audio.paused && musicEnabled) {
+              musicInterrupted = true;
+              musicResumePending = true;
+            }
+          });
+        }
+      }
+
       function resumeFromVisibility() {
         if (!visibilitySuspended) return;
         visibilitySuspended = false;
-        if (currentMusic && musicEnabled && currentMusic.paused) currentMusic.play().catch(() => {});
-        if (nexusHum && nexusHum.ctx && nexusHum.ctx.state === "suspended") {
+        resumeInterruptedMusic();
+        if (nexusHum && contextNeedsResume(nexusHum.ctx)) {
           nexusHum.ctx.resume().catch(() => {});
         }
-        if (sfxContext && sfxContext.state === "suspended") {
+        if (contextNeedsResume(sfxContext)) {
           sfxContext.resume().catch(() => {});
         }
       }
@@ -4086,11 +4173,13 @@ function injectGameById(gameId, options = {}) {
       onlineState.socket = socket;
       socket.on("connect_error", error => showOnlineError(error.message || "Connection failed."));
       socket.on("error:message", message => showOnlineError(message));
-      socket.on("lobby:joined", payload => { onlineState.session.lobbyState = payload.lobbyState; showOnlineLobby(payload.lobbyState); });
-      socket.on("lobby:player_list", lobby => { onlineState.session.lobbyState = lobby; refreshOnlineLobby(lobby); });
-      socket.on("lobby:locked", lobby => { onlineState.session.lobbyState = lobby; refreshOnlineLobby(lobby); });
+      // (A socket that has been hung up on can still deliver what was already on its way.)
+      const current = () => onlineState.socket === socket && !!onlineState.session;
+      socket.on("lobby:joined", payload => { if (!current()) return; onlineState.session.lobbyState = payload.lobbyState; showOnlineLobby(payload.lobbyState); });
+      socket.on("lobby:player_list", lobby => { if (!current()) return; onlineState.session.lobbyState = lobby; refreshOnlineLobby(lobby); });
+      socket.on("lobby:locked", lobby => { if (!current()) return; onlineState.session.lobbyState = lobby; refreshOnlineLobby(lobby); });
       socket.on("state:snapshot", receiveOnlineSnapshot);
-      socket.on("match:start", payload => beginOnlineMatch(payload && payload.state));
+      socket.on("match:start", payload => { if (current()) beginOnlineMatch(payload && payload.state); });
       socket.on("match:end", payload => {
         const state = vetSnapshot(payload && payload.state);
         if (!state) return;
@@ -6222,7 +6311,21 @@ function injectGameById(gameId, options = {}) {
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     }
 
+    // Clutch Mode and the combo clock used to be updated in the middle of the
+    // paddle drawing, so MATRIX (which draws its own paddles) never entered Clutch
+    // Mode and never timed a combo out, and a paused match kept draining the combo.
+    function tickRallyState() {
+      if (isPaused || adminFrozen() || progScreen === "levelUp" || progScreen === "perkSelect") return;
+      updateClutchMode();
+      if (comboTimer > 0) {
+        comboTimer -= 1;
+      } else if (combo !== 0) {
+        combo = 0;
+      }
+    }
+
     function drawArenaBase(alpha = 0.18, showPaddles = true) {
+      tickRallyState();
       ctx.save();
 
       const heatRatio = getHeatRatio();
@@ -6335,14 +6438,6 @@ function injectGameById(gameId, options = {}) {
         }
 
         // Paddles are rendered after the camera pass in screen space.
-
-        updateClutchMode();
-
-      if (comboTimer > 0) {
-        comboTimer -= 1;
-      } else if (combo !== 0) {
-        combo = 0;
-      }
 
       if (leftDashCooldown > 0) {
           ctx.fillStyle = `rgba(103,239,255,${0.16 + dashCooldownRatio(leftDashCooldown) * 0.16})`;
@@ -6685,11 +6780,12 @@ function injectGameById(gameId, options = {}) {
       const W     = canvas.width;
       const H     = canvas.height;
       const barH  = 5;
-      const barX  = 20;
-      const barW  = W - 40;
+      const frame = hudBarFrame();
+      const barX  = frame.x;
+      const barW  = frame.w;
       // Sit just above the XP bar (XP bar is at H-7, labels at H-12)
-      const barY  = H - 26;
-      const lblY  = H - 30;
+      const barY  = H - 26 - frame.lift;
+      const lblY  = H - 30 - frame.lift;
 
       // Use the EXACT same rounded value the HUD text shows so they are always identical
       const heatPct = Math.round(heat);   // 0-100, matches "HEAT: N%" in HUD
@@ -6748,9 +6844,10 @@ function injectGameById(gameId, options = {}) {
       const W = canvas.width;
       const H = canvas.height;
       const barH = 5;
-      const barY = H - barH - 2;
-      const barW = W - 40;
-      const barX = 20;
+      const frame = hudBarFrame();
+      const barY = H - barH - 2 - frame.lift;
+      const barW = frame.w;
+      const barX = frame.x;
       const prog = GlitchProgression.xpProgress();
       const lvl  = GlitchProgression.level;
 
@@ -10441,7 +10538,9 @@ function injectGameById(gameId, options = {}) {
         <div style="padding:11px 13px;margin-bottom:12px;border-left:2px solid #71efff;background:rgba(103,239,255,.05);font:11px/1.65 monospace;color:rgba(232,244,255,.72);">MASTER THE RALLY, MANAGE THE HEAT, AND SURVIVE THE SYSTEM.</div>
         <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;">
           <div style="padding:12px;border:1px solid rgba(103,239,255,.20);border-radius:12px;background:rgba(103,239,255,.035);"><div style="font:bold 11px monospace;letter-spacing:.1em;color:#71efff;">WIN THE MATCH</div><div style="margin-top:6px;font:11px/1.65 monospace;color:rgba(230,241,255,.68);">Send the ball past the other paddle. The first side to <span style="color:#ffd166;">7 points</span> wins.</div></div>
-          <div style="padding:12px;border:1px solid rgba(255,79,216,.20);border-radius:12px;background:rgba(255,79,216,.035);"><div style="font:bold 11px monospace;letter-spacing:.1em;color:#ff8fab;">MOVE &amp; DASH</div><div style="margin-top:6px;font:11px/1.65 monospace;color:rgba(230,241,255,.68);">P1 uses <span style="color:#71efff;">W / S</span>; P2 uses <span style="color:#ff8fab;">↑ / ↓</span>. Hold Shift with a direction to Dash. Dashes recharge.</div></div>
+          <div style="padding:12px;border:1px solid rgba(255,79,216,.20);border-radius:12px;background:rgba(255,79,216,.035);"><div style="font:bold 11px monospace;letter-spacing:.1em;color:#ff8fab;">MOVE &amp; DASH</div><div style="margin-top:6px;font:11px/1.65 monospace;color:rgba(230,241,255,.68);">${isMobileDevice
+            ? 'Hold the <span style="color:#71efff;">upper half</span> of the screen to move up and the <span style="color:#ff8fab;">lower half</span> to move down. Swipe fast to Dash. Dashes recharge.'
+            : 'P1 uses <span style="color:#71efff;">W / S</span>; P2 uses <span style="color:#ff8fab;">↑ / ↓</span>. Hold Shift with a direction to Dash. Dashes recharge.'}</div></div>
           <div style="padding:12px;border:1px solid rgba(255,209,102,.20);border-radius:12px;background:rgba(255,209,102,.035);"><div style="font:bold 11px monospace;letter-spacing:.1em;color:#ffd166;">HEAT &amp; CLUTCH</div><div style="margin-top:6px;font:11px/1.65 monospace;color:rgba(230,241,255,.68);">Long rallies raise Heat and destabilize the arena. At match point, Clutch Mode speeds everything up.</div></div>
           <div style="padding:12px;border:1px solid rgba(177,140,255,.22);border-radius:12px;background:rgba(177,140,255,.035);"><div style="font:bold 11px monospace;letter-spacing:.1em;color:#c7a6ff;">POWER-UPS</div><div style="margin-top:6px;font:11px/1.65 monospace;color:rgba(230,241,255,.68);">Shield protects your goal, Power Strike boosts a return, and Split creates decoy balls. The real ball is random.</div></div>
           <div style="padding:12px;border:1px solid rgba(255,92,112,.24);border-radius:12px;background:rgba(255,92,112,.035);"><div style="font:bold 11px monospace;letter-spacing:.1em;color:#ff9ba8;">THE BOSS</div><div style="margin-top:6px;font:11px/1.65 monospace;color:rgba(230,241,255,.68);">At maximum Heat, the Eye appears <span style="color:#ffd166;">once per match</span>. Return all six fireballs to survive; miss one and the other side gains two points.</div></div>
@@ -11263,7 +11362,7 @@ function injectGameById(gameId, options = {}) {
               <div style="padding:10px;border-radius:9px;background:rgba(177,140,255,.05);"><span style="color:#c7a6ff;">PAUSE BUTTON</span><br>Open audio and match controls</div>
             </div>
           </div>
-          <div style="margin-top:9px;padding:10px;border:1px solid rgba(255,255,255,.10);border-radius:10px;font:10px/1.55 monospace;color:rgba(225,240,255,.55);">LOCAL 2P: Player 1 uses the left side and Player 2 uses the right side. Keyboard rebinding remains available on desktop.</div>`;
+          <div style="margin-top:9px;padding:10px;border:1px solid rgba(255,255,255,.10);border-radius:10px;font:10px/1.55 monospace;color:rgba(225,240,255,.55);">1P: touch anywhere on the screen. LOCAL 2P: Player 1 uses the left side and Player 2 uses the right side. Keyboard rebinding remains available on desktop.</div>`;
         return;
       }
 
@@ -11564,6 +11663,7 @@ function injectGameById(gameId, options = {}) {
         pauseMenu.style.background = "url('" + PAUSE_MENU_SRC + "') center/100% 100% no-repeat";
       }
       isPaused = true;
+      releaseHeldControls();
       refreshPauseAudioIndicators();
       syncUiForScreen();
     }
@@ -11610,6 +11710,9 @@ function injectGameById(gameId, options = {}) {
     addListener(document, "visibilitychange", () => {
       if (document.hidden) {
         pongAudio.suspendForVisibility();
+        // A finger still on the glass never sends its touchend once the app is in
+        // the background, so let go of the paddles for it.
+        releaseHeldControls();
         if (onlineState.active) onlineSendInput("stop");
         if (currentScreen === "game" && !gameOver && !isPaused && !onlineState.active) {
           pausedByVisibility = true;
@@ -11620,8 +11723,21 @@ function injectGameById(gameId, options = {}) {
         // user gesture mobile browsers require before audio can continue.
         pausedByVisibility = false;
         syncUiForScreen();
+      } else if (!(currentScreen === "game" && isPaused)) {
+        // Nothing was paused (a menu, an online match, the result screen), so
+        // there is no Resume button to bring the sound back: do it here.
+        pongAudio.resumeFromVisibility();
       }
     }, true);
+
+    // A phone can take the screen away without hiding the page: Control Centre,
+    // a call banner, the app switcher. Pause a local match there too.
+    if (isMobileDevice) {
+      addListener(window, "blur", () => {
+        releaseHeldControls();
+        if (currentScreen === "game" && !gameOver && !isPaused && !onlineState.active && modeSelected) showPauseMenu();
+      });
+    }
 
     const mainMenu = document.createElement("div");
     mainMenu.id = "gp-main-menu";
@@ -11823,7 +11939,7 @@ function injectGameById(gameId, options = {}) {
       <div style="text-align:center;font:bold 25px monospace;letter-spacing:.14em;color:#71efff;text-shadow:0 0 18px rgba(113,239,255,.24);">${isMobileDevice ? "MULTIPLAYER" : "PLAYER 2"}</div>
       <div style="text-align:center;margin:5px 0 20px;font:11px monospace;color:#8aa9bd;letter-spacing:.08em;">MULTIPLAYER PROTOCOL</div>
       <label style="display:block;font:10px monospace;color:#8aa9bd;margin-bottom:6px;">HOST NICKNAME</label>
-      <input id="gp-host-name" maxlength="20" value="Host" style="width:100%;padding:11px 12px;margin-bottom:14px;border:1px solid rgba(103,239,255,.26);border-radius:9px;background:#070c17;color:#eafcff;font:14px monospace;outline:none;" />
+      <input id="gp-host-name" maxlength="20" value="Host" style="box-sizing:border-box;width:100%;padding:11px 12px;margin-bottom:14px;border:1px solid rgba(103,239,255,.26);border-radius:9px;background:#070c17;color:#eafcff;font:14px monospace;outline:none;" />
       <div class="gp-online-actions" style="display:grid;gap:10px;">
         <button data-online-action="local" style="padding:13px;border:1px solid rgba(255,209,102,.42);border-radius:10px;background:rgba(255,209,102,.07);color:#ffe1a0;font:bold 14px monospace;cursor:pointer;">LOCAL GAME <span style="font-size:10px;color:#bda96c;">// ${isMobileDevice ? "SHARED SCREEN" : "SHARED KEYBOARD"}</span></button>
         <button data-online-action="host" style="padding:13px;border:1px solid rgba(103,239,255,.42);border-radius:10px;background:rgba(103,239,255,.08);color:#8ff5ff;font:bold 14px monospace;cursor:pointer;">HOST A GAME <span style="font-size:10px;color:#6caab0;">// CREATE JOIN CODE</span></button>
@@ -11836,9 +11952,9 @@ function injectGameById(gameId, options = {}) {
     joinPanel.innerHTML = `
       <div style="text-align:center;font:bold 24px monospace;letter-spacing:.14em;color:#ff8fab;text-shadow:0 0 18px rgba(255,79,216,.22);">JOIN GAME</div>
       <div style="margin:16px 0 8px;font:10px monospace;color:#8aa9bd;">6-DIGIT JOIN CODE</div>
-      <input id="gp-join-code" inputmode="numeric" maxlength="6" placeholder="000000" style="width:100%;padding:13px;text-align:center;letter-spacing:.24em;border:1px solid rgba(255,79,216,.4);border-radius:10px;background:#080912;color:#fff;font:bold 22px monospace;outline:none;" />
+      <input id="gp-join-code" inputmode="numeric" maxlength="6" placeholder="000000" style="box-sizing:border-box;width:100%;padding:13px;text-align:center;letter-spacing:.24em;border:1px solid rgba(255,79,216,.4);border-radius:10px;background:#080912;color:#fff;font:bold 22px monospace;outline:none;" />
       <div style="margin:14px 0 8px;font:10px monospace;color:#8aa9bd;">NICKNAME</div>
-      <input id="gp-join-name" maxlength="20" value="Player" style="width:100%;padding:11px 12px;border:1px solid rgba(103,239,255,.26);border-radius:9px;background:#070c17;color:#eafcff;font:14px monospace;outline:none;" />
+      <input id="gp-join-name" maxlength="20" value="Player" style="box-sizing:border-box;width:100%;padding:11px 12px;border:1px solid rgba(103,239,255,.26);border-radius:9px;background:#070c17;color:#eafcff;font:14px monospace;outline:none;" />
       <div class="gp-online-button-row" style="display:flex;gap:10px;margin-top:18px;"><button data-join-submit style="flex:1;padding:12px;border:1px solid rgba(255,79,216,.45);border-radius:10px;background:rgba(255,79,216,.10);color:#ffb1e8;font:bold 13px monospace;cursor:pointer;">CONNECT</button><button data-join-back style="padding:12px 18px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:rgba(255,255,255,.03);color:#9ab2c4;font:bold 12px monospace;cursor:pointer;">BACK</button></div>
       <div id="gp-join-error" style="min-height:18px;margin-top:12px;text-align:center;color:#ff8fab;font:11px monospace;"></div>`;
 
@@ -11903,6 +12019,19 @@ function injectGameById(gameId, options = {}) {
 
     function showOnlineLobby(lobby) { currentScreen = "online-lobby"; refreshOnlineLobby(lobby); syncUiForScreen(); }
 
+    // A lobby is asked for over the network and the answer can take seconds. If
+    // the player has gone somewhere else by then (even into a match), the game
+    // is hung up on rather than pulling them out of what they are doing.
+    function adoptOnlineSession(response, askedFrom) {
+      if (currentScreen !== askedFrom) {
+        // (Unless they are in another online game already: then this one is just dropped.)
+        if (!onlineState.socket) { try { connectOnline(response); } catch (error) {} disconnectOnline(); }
+        return;
+      }
+      connectOnline(response);
+      showOnlineLobby(response.lobbyState);
+    }
+
     multiplayerPanel.querySelectorAll("[data-online-action]").forEach(button => button.addEventListener("click", async () => {
       const action = button.getAttribute("data-online-action");
       if (action === "local") { pendingTwoPlayer = true; showArenaMenu(); return; }
@@ -11913,14 +12042,14 @@ function injectGameById(gameId, options = {}) {
           const saved = JSON.parse(localStorage.getItem("glitchPongResume") || "null");
           if (!saved) throw new Error("No resumable session found on this device.");
           showOnlineError("RESTORING SESSION...");
-          const response = await onlineApi("/api/rejoin", saved); connectOnline(response); showOnlineLobby(response.lobbyState); return;
+          const response = await onlineApi("/api/rejoin", saved); adoptOnlineSession(response, "multiplayer"); return;
         }
-        showOnlineError("CREATING LOBBY..."); const response = await onlineApi("/api/sessions", { nickname: multiplayerPanel.querySelector("#gp-host-name").value, card: myOnlineCard() }); connectOnline(response); showOnlineLobby(response.lobbyState);
+        showOnlineError("CREATING LOBBY..."); const response = await onlineApi("/api/sessions", { nickname: multiplayerPanel.querySelector("#gp-host-name").value, card: myOnlineCard() }); adoptOnlineSession(response, "multiplayer");
       } catch (error) { showOnlineError(error.message); }
     }));
     joinPanel.querySelector("[data-join-back]").addEventListener("click", () => { currentScreen = "multiplayer"; syncUiForScreen(); });
     joinPanel.querySelector("[data-join-submit]").addEventListener("click", async () => {
-      try { const response = await onlineApi("/api/join", { code: joinPanel.querySelector("#gp-join-code").value.trim(), nickname: joinPanel.querySelector("#gp-join-name").value, card: myOnlineCard() }); connectOnline(response); showOnlineLobby(response.lobbyState); } catch (error) { showOnlineError(error.message); }
+      try { const response = await onlineApi("/api/join", { code: joinPanel.querySelector("#gp-join-code").value.trim(), nickname: joinPanel.querySelector("#gp-join-name").value, card: myOnlineCard() }); adoptOnlineSession(response, "online-join"); } catch (error) { showOnlineError(error.message); }
     });
 
     // ── CUSTOM MATCH PANEL ──────────────────────────────────────────────────
@@ -12024,7 +12153,7 @@ function injectGameById(gameId, options = {}) {
         <div class="gp-custom-toggles" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:7px;margin-top:8px;">${["glitchWalls", "boss", "ownGoal"].map(toggle).join("")}</div>
         ${customRules.heatRate === 0 && (customRules.glitchWalls || customRules.boss) ? `<div style="margin-top:6px;font:10px monospace;color:#c9a35a;">Heat is off, so glitch walls and the Eye will never appear.</div>` : ""}
 
-        <div class="gp-online-button-row" style="display:flex;gap:10px;margin-top:18px;">
+        <div class="gp-online-button-row gp-mobile-sticky-actions" style="display:flex;gap:10px;margin-top:18px;">
           <button type="button" data-custom-action="back" style="padding:12px 16px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:rgba(255,255,255,.03);color:#9ab2c4;font:bold 12px monospace;cursor:pointer;">← BACK</button>
           <button type="button" data-custom-action="reset" style="padding:12px 16px;border:1px solid rgba(177,140,255,.35);border-radius:10px;background:rgba(177,140,255,.06);color:#cfb9ff;font:bold 12px monospace;cursor:pointer;">RESET</button>
           <button type="button" data-custom-action="go" style="flex:1;padding:12px;border:1px solid rgba(255,209,102,.6);border-radius:10px;background:rgba(255,209,102,.12);color:#ffe39a;font:bold 14px monospace;letter-spacing:.1em;cursor:pointer;">CHOOSE ARENA →</button>
@@ -12315,6 +12444,23 @@ function injectGameById(gameId, options = {}) {
       "box-shadow:0 0 14px rgba(255,209,102,.16)", "pointer-events:auto"
     ].join(";");
 
+    // Esc goes back from here, but a phone has no Esc key: without this the only
+    // ways off the mode menu were to start a match or a custom match.
+    const modeBackBtn = document.createElement("button");
+    modeBackBtn.type = "button";
+    modeBackBtn.id = "gp-mode-back-action";
+    modeBackBtn.classList.add("gp-corner-action");
+    modeBackBtn.setAttribute("aria-label", "Back to main menu");
+    modeBackBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg><span>BACK</span>';
+    modeBackBtn.style.cssText = [
+      "position:absolute", "left:3.2%", "top:4.2%", "z-index:4",
+      "display:flex", "align-items:center", "gap:7px", "padding:9px 12px",
+      "border:1px solid rgba(113,239,255,.52)", "border-radius:10px",
+      "background:rgba(9,14,26,.84)", "color:#71efff",
+      "font:bold 11px monospace", "letter-spacing:.10em", "cursor:pointer",
+      "box-shadow:0 0 14px rgba(113,239,255,.12)", "pointer-events:auto"
+    ].join(";");
+
     const player2Btn = document.createElement("button");
     player2Btn.type = "button";
     player2Btn.setAttribute("aria-label", isMobileDevice ? "Multiplayer" : "Player 2");
@@ -12355,6 +12501,7 @@ function injectGameById(gameId, options = {}) {
     modeMenu.appendChild(player1Btn);
     modeMenu.appendChild(player2Btn);
     modeMenu.appendChild(customBtn);
+    modeMenu.appendChild(modeBackBtn);
     overlay.appendChild(modeMenu);
 
     let menuAudioRevived = false;
@@ -12658,6 +12805,12 @@ function injectGameById(gameId, options = {}) {
       pongAudio.buttonHover();
       showCustomMenu();
     });
+    modeBackBtn.addEventListener("click", () => {
+      triggerMenuGlitch();
+      pongAudio.primeFromGesture();
+      pongAudio.buttonHover();
+      showMainMenu();
+    });
     player2Btn.addEventListener("click", () => {
       triggerMenuGlitch();
       customMatch = false;
@@ -12862,9 +13015,60 @@ function injectGameById(gameId, options = {}) {
       if (!modeSelected && savingPower()) return 30;
       return 60;
     }
+    // ── Half-rate screens ────────────────────────────────────────────────────
+    // The match is counted in frames, sixty to the second. An iPhone in Low Power
+    // Mode draws thirty, which used to play the whole match at half speed. When
+    // the screen has settled at that slower rate (and the phone is not simply
+    // struggling), each drawn frame plays two frames of the match instead.
+    const FRAME_MS = 1000 / 60;
+    const frameCatchUp = { last: 0, slow: 0, fast: 0, on: false, owed: 0, work: 0 };
+    let catchUpPass = false;   // the extra pass of a doubled frame: it must not ask for another frame
+    function scheduleFrame() {
+      if (!catchUpPass) state.raf = requestAnimationFrame(loop);
+    }
+    function frameStepsFor(now) {
+      const c = frameCatchUp;
+      const gap = now - c.last;
+      c.last = now;
+      // Only a local match in play is timed. Menus and the pause screen draw
+      // slowly on purpose, and an online match follows the referee's clock.
+      const live = modeSelected && currentScreen === "game" && !isPaused && !adminFrozen() && !onlineState.active;
+      if (!live || !(gap > 0) || gap > 250) {
+        c.slow = 0; c.fast = 0; c.owed = 0;
+        if (!live) c.on = false;
+        return 1;
+      }
+      if (gap > 25) { c.slow += 1; c.fast = 0; }
+      else if (gap < 21) { c.fast += 1; c.slow = 0; }
+      // (Two passes have to fit the 33ms a half-rate frame lasts: 10ms each to
+      // start, and it gives up if they grow past 14.)
+      if (!c.on && c.slow >= 30 && c.work < 10) { c.on = true; c.owed = 0; }
+      else if (c.on && (c.fast >= 3 || c.work > 14)) { c.on = false; c.slow = 0; }
+      if (!c.on) return 1;
+      // Pay the match the time that has really passed: one frame's worth at
+      // least, two at most, with the remainder carried to the next frame.
+      c.owed += Math.min(gap, 50);
+      const steps = c.owed >= FRAME_MS * 2 - 2 ? 2 : 1;
+      c.owed = Math.max(-FRAME_MS, Math.min(FRAME_MS, c.owed - steps * FRAME_MS));
+      return steps;
+    }
+
     function loop(now = performance.now()) {
       if (loopPacer && !loopPacer.due(now, loopFps())) { state.raf = requestAnimationFrame(loop); return; }
       sampleAdaptiveQuality(now);
+      const steps = frameStepsFor(now);
+      const workStart = performance.now();
+      if (steps > 1) {
+        catchUpPass = true;
+        try { runFrame(); } finally { catchUpPass = false; }
+      }
+      runFrame();
+      // How long one pass takes, smoothed: a phone that is slow because the game
+      // is too much for it must not be handed twice the work.
+      frameCatchUp.work += ((performance.now() - workStart) / steps - frameCatchUp.work) * 0.1;
+    }
+
+    function runFrame() {
       // Always clear canvas first — prevents old content from bleeding through
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -12875,7 +13079,7 @@ function injectGameById(gameId, options = {}) {
 
       if (!modeSelected) {
         renderWaitingScreen();
-        state.raf = requestAnimationFrame(loop);
+        scheduleFrame();
         return;
       }
 
@@ -12895,14 +13099,14 @@ function injectGameById(gameId, options = {}) {
           scoreFlashFrames = Math.max(0, scoreFlashFrames - 1);
         }
         render();
-        state.raf = requestAnimationFrame(loop);
+        scheduleFrame();
         return;
       }
 
       // The admin cheat menu freezes a local match while it is open.
       if (isPaused || adminFrozen()) {
         render();
-        state.raf = requestAnimationFrame(loop);
+        scheduleFrame();
         return;
       }
 
@@ -12912,7 +13116,7 @@ function injectGameById(gameId, options = {}) {
         scoreFlashFrames = Math.max(0, scoreFlashFrames - 1);
         glitchPulse = Math.max(0, glitchPulse - 1);
         render();
-        state.raf = requestAnimationFrame(loop);
+        scheduleFrame();
         return;
       }
 
@@ -12965,7 +13169,7 @@ function injectGameById(gameId, options = {}) {
           progSummaryTimer = 0;
           progScreen = "matchSummary";
         }
-        state.raf = requestAnimationFrame(loop);
+        scheduleFrame();
         return;
       }
 
@@ -12976,7 +13180,7 @@ function injectGameById(gameId, options = {}) {
         finalPointSlowMo = false;
         finalPointSlowMoMix += (0 - finalPointSlowMoMix) * 0.18;
         render();
-        state.raf = requestAnimationFrame(loop);
+        scheduleFrame();
         return;
       }
 
@@ -12987,7 +13191,7 @@ function injectGameById(gameId, options = {}) {
         render();
         if (progScreen === "levelUp") drawLevelUpScreen();
         else drawPerkSelectScreen();
-        state.raf = requestAnimationFrame(loop);
+        scheduleFrame();
         return;
       }
 
@@ -13048,7 +13252,7 @@ function injectGameById(gameId, options = {}) {
         scoreFlashFrames = Math.max(0, scoreFlashFrames - 1);
         glitchPulse = Math.max(0, glitchPulse - 1);
         render();
-        state.raf = requestAnimationFrame(loop);
+        scheduleFrame();
         return;
       }
 
@@ -13061,7 +13265,7 @@ function injectGameById(gameId, options = {}) {
         if (shakeFrames === 0) {
           launchBallToPlayer();
         }
-        state.raf = requestAnimationFrame(loop);
+        scheduleFrame();
         return;
       }
 
@@ -13070,7 +13274,7 @@ function injectGameById(gameId, options = {}) {
         scoreFlashFrames = Math.max(0, scoreFlashFrames - 1);
         glitchPulse = Math.max(0, glitchPulse - 1);
         render();
-        state.raf = requestAnimationFrame(loop);
+        scheduleFrame();
         return;
       }
 
@@ -13258,8 +13462,19 @@ function injectGameById(gameId, options = {}) {
         if (arenaRules.id) {
           wallBounced = arenaWalls();
         } else {
-          wallBounced = ballY <= BALL_R || ballY >= canvas.height - BALL_R;
-          if (wallBounced) vy *= -1;
+          // Turn the ball round only if it is still heading into the wall, and put
+          // it back on the edge. Flipping on position alone turned a ball that
+          // had not cleared the wall yet (its speed dropped between frames) back
+          // into it, where it rattled until the stuck-ball rescue teleported it.
+          const wallTop = BALL_R, wallBottom = canvas.height - BALL_R;
+          wallBounced = false;
+          if (ballY <= wallTop) {
+            ballY = wallTop;
+            if (vy <= 0) { vy = -vy; wallBounced = true; }
+          } else if (ballY >= wallBottom) {
+            ballY = wallBottom;
+            if (vy >= 0) { vy = -vy; wallBounced = true; }
+          }
         }
         if (wallBounced) {
           // Slanted DEFRAG blocks set the angle themselves; spite would undo it.
@@ -13272,7 +13487,11 @@ function injectGameById(gameId, options = {}) {
           const now = Date.now();
           // Two bounces inside a second means the ball is stuck going up and down.
           // A narrowed court is crossed sooner, so the window narrows with it.
-          const stuckWindow = 1000 * (courtBand().bottom - courtBand().top) / canvas.height;
+          // So does a short screen: the ball's up-and-down speed does not shrink with
+          // the court, so on a phone an ordinary steep shot crosses it in under a
+          // second. Scaled to a 720px court, only a truly trapped ball is that quick.
+          const stuckWindow = 1000 * (courtBand().bottom - courtBand().top) / canvas.height
+            * Math.min(1, canvas.height / STUCK_REFERENCE_HEIGHT);
           // (Not on FREEFALL: gravity bounces the ball off the floor all the time.)
           if (arenaRules.id === "freefall") lastWallBounceTime = 0;
           else if (now - lastWallBounceTime < stuckWindow) {
@@ -13485,7 +13704,7 @@ function injectGameById(gameId, options = {}) {
         drawDrowsyWarning();
       }
 
-      state.raf = requestAnimationFrame(loop);
+      scheduleFrame();
     }
 
     function handleEscapeAction() {
@@ -13627,15 +13846,13 @@ function injectGameById(gameId, options = {}) {
     overlay.style.pointerEvents = "auto";
     canvas.style.pointerEvents = "auto";
 
-    // Touch zone: left 48% of screen width = P1 control area.
+    // Touch zone: in local 2P the left 48% of the screen is P1's and the right 48%
+    // is P2's. With one human player the whole screen moves their paddle.
     const P1_ZONE_X = 0.48;
     const P2_ZONE_X = 0.52;
     // Swipe-to-dash: 55 px vertical in under 260 ms.
     const SWIPE_DIST = 55;
     const SWIPE_MS   = 260;
-
-    let p1Touch = null; // tracks the active P1 finger
-    let p2Touch = null; // tracks the active P2 finger in local multiplayer
 
     // Create a subtle visual touch-zone hint that fades in when the game starts.
     const p1HintEl = document.createElement("div");
@@ -13658,6 +13875,9 @@ function injectGameById(gameId, options = {}) {
     function showP1Hint() {
       if (p1HintVisible) return;
       p1HintVisible = true;
+      // The glow marks where a touch moves the blue paddle.
+      p1HintEl.style.width = twoPlayerMode ? Math.round(P1_ZONE_X * 100) + "%" : "100%";
+      p1HintEl.style.borderRight = twoPlayerMode ? "1px solid rgba(0,255,255,0.08)" : "none";
       p1HintEl.style.opacity = "1";
       // Fade hint out after 3 s so it's not distracting during play.
       setTimeout(() => { p1HintEl.style.opacity = "0"; }, 3000);
@@ -13692,9 +13912,22 @@ function injectGameById(gameId, options = {}) {
       keys.down = dir > 0;
     }
 
+    // A touch whose touchend never arrived (the app was sent to the background, a
+    // system gesture took the finger over) would otherwise hold its paddle for
+    // good and lock every later touch out. Anything not on the glass is let go.
+    function dropStaleTouches(liveTouches) {
+      const live = (id) => {
+        for (let i = 0; i < liveTouches.length; i++) if (liveTouches[i].identifier === id) return true;
+        return false;
+      };
+      if (p1Touch && !live(p1Touch.id)) { applyP1Dir(0); p1Touch = null; }
+      if (p2Touch && !live(p2Touch.id)) { applyP2Dir(0); p2Touch = null; }
+    }
+
     // ── touchstart ──
     addListener(canvas, "touchstart", function(e) {
       pongAudio.primeFromGesture();
+      dropStaleTouches(e.touches);
       if (currentScreen !== "game" || isPaused) return;
 
       // Progression overlays need real touch controls; keyboard-only prompts
@@ -13755,8 +13988,8 @@ function injectGameById(gameId, options = {}) {
       if (gameOver || aiVsAiMode) return;
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
-        // Online you have one paddle wherever it is, so the whole screen moves it.
-        if ((onlineState.active || t.clientX < canvas.width * P1_ZONE_X) && !p1Touch) {
+        // Online or against the AI you have one paddle, so the whole screen moves it.
+        if ((onlineState.active || !twoPlayerMode || t.clientX < canvas.width * P1_ZONE_X) && !p1Touch) {
           e.preventDefault();
           p1Touch = {
             id: t.identifier,
