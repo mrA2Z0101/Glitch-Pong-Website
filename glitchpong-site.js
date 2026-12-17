@@ -774,8 +774,8 @@ const GlitchSave = (function() {
   };
   const RAW_STRING_KEYS = new Set(["glitchcade_muted"]);
 
-  function collect() {
-    GlitchAchievements.check(); // make sure everything already earned is in the export
+  function collect(quiet) {
+    if (!quiet) GlitchAchievements.check(); // make sure everything already earned is in the export
     const data = {};
     Object.keys(ENTRIES).forEach((key) => {
       let raw = null;
@@ -788,6 +788,10 @@ const GlitchSave = (function() {
   }
 
   function toJSON() { return JSON.stringify(collect(), null, 2); }
+
+  // The save as it stands in storage, for the app's Game Center backup. It runs in the
+  // background, mid-match included, so it leaves the achievement check alone.
+  function snapshot() { return JSON.stringify(collect(true)); }
 
   function toCode() {
     const bytes = new TextEncoder().encode(JSON.stringify(collect()));
@@ -866,7 +870,7 @@ const GlitchSave = (function() {
     return `glitch-pong-save-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.json`;
   }
 
-  return { toJSON, toCode, parse, apply, fileName, CODE_PREFIX };
+  return { toJSON, toCode, snapshot, parse, apply, fileName, CODE_PREFIX };
 })();
 window.GlitchSave = GlitchSave;
 
@@ -11244,11 +11248,12 @@ function injectGameById(gameId, options = {}) {
     function buildSavePane() {
       const body = settingsPanel.querySelector("#gp-save-body");
       if (!body) return;
-      if (savePaneBuilt) { setSaveStatus("", ""); return; }
+      if (savePaneBuilt) { setSaveStatus("", ""); renderCloudBox(); return; }
       savePaneBuilt = true;
       const btn = (id, label, color) => `<button type="button" id="${id}" style="flex:1;min-width:150px;padding:11px 12px;border-radius:10px;border:1px solid ${color}88;background:${color}14;color:${color};font:bold 12px monospace;letter-spacing:.08em;cursor:pointer;">${label}</button>`;
       const box = "width:100%;box-sizing:border-box;min-height:74px;margin-top:10px;padding:9px 10px;border-radius:10px;border:1px solid rgba(103,239,255,.25);background:rgba(2,6,14,.85);color:#cfefff;font:11px/1.45 monospace;resize:vertical;word-break:break-all;";
       body.innerHTML = `
+        ${cloud ? `<div id="gp-cloud-box" style="display:none;padding:11px 13px;margin-bottom:14px;border:1px solid rgba(255,209,102,.35);border-radius:12px;background:rgba(255,209,102,.05);"></div>` : ""}
         <div style="padding:11px 13px;margin-bottom:14px;border-left:2px solid #71efff;background:rgba(103,239,255,.05);font:11px/1.65 monospace;color:rgba(232,244,255,.75);">
           Move your progress to another ${GLITCH_STANDALONE ? "device or to the website" : "browser or device"}. A save holds your level, XP, perks, stats, achievements, ${GLITCH_STANDALONE ? "coins" : "Glitchcade coins and prizes"}, and your settings.
         </div>
@@ -11313,6 +11318,52 @@ function injectGameById(gameId, options = {}) {
         setSaveStatus("Save imported. Restarting Glitch Pong with your progress…", "ok");
         setTimeout(() => window.location.reload(), 900);
       });
+      renderCloudBox();
+    }
+
+    // The app's Game Center backup: who is signed in, when it last saved, and the
+    // choice between two saves when this iPhone and Game Center disagree.
+    function renderCloudBox() {
+      const box = settingsPanel.querySelector("#gp-cloud-box");
+      if (!box || !cloud) return;
+      const st = cloud.status();
+      box.style.display = st.phase === "off" ? "none" : "block";
+      if (st.phase === "off") return;
+      const lines = [];
+      let buttons = "";
+      if (st.phase === "signed-out") {
+        lines.push("Not signed in. Sign in to Game Center in the Settings app and your progress is saved to your account automatically.");
+      } else if (st.phase === "synced") {
+        const when = st.savedAt ? ` Last saved ${new Date(st.savedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.` : "";
+        lines.push(`Signed in${st.player ? " as " + st.player : ""}. Your progress is saved to your Game Center account automatically, and comes back if you reinstall the game or sign in on another iPhone.${when}`);
+        buttons = cloudButton("gp-cloud-sync", "SAVE NOW", "#ffd166");
+      } else if (st.phase === "waiting") {
+        lines.push("A newer save from another device is ready. It loads the next time you are on the main menu.");
+      } else if (st.phase === "conflict") {
+        lines.push("This iPhone and your Game Center account hold different progress. Choose the one to keep. The other is replaced.");
+        lines.push("THIS IPHONE:  " + cloudSaveLine(st.device));
+        lines.push("GAME CENTER:  " + cloudSaveLine(st.cloud));
+        buttons = cloudButton("gp-cloud-keep", "KEEP THIS IPHONE'S", "#71efff") + cloudButton("gp-cloud-use", "USE GAME CENTER'S", "#ffd166");
+      } else if (st.phase === "restoring") {
+        lines.push("Restoring your progress…");
+      } else if (st.phase === "error") {
+        lines.push(st.newer
+          ? "The save in your Game Center account is from a newer version of Glitch Pong. Update the game to use it."
+          : "Couldn't reach Game Center just now. Your progress is safe on this iPhone and is saved to your account once the connection is back.");
+        buttons = cloudButton("gp-cloud-sync", "TRY AGAIN", "#ffd166");
+      } else {
+        lines.push("Checking your Game Center save…");
+      }
+      box.innerHTML = `<div style="font:bold 11px monospace;letter-spacing:.11em;color:#ffd166;margin-bottom:6px;">GAME CENTER</div>
+        <div id="gp-cloud-lines" style="font:11px/1.65 monospace;color:rgba(232,244,255,.8);"></div>
+        ${buttons ? `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">${buttons}</div>` : ""}`;
+      // As text, never as markup: the player's Game Center name is theirs to choose.
+      const holder = box.querySelector("#gp-cloud-lines");
+      lines.forEach((line) => { const row = document.createElement("div"); row.textContent = line; holder.appendChild(row); });
+      const on = (id, fn) => { const el = box.querySelector("#" + id); if (el) el.addEventListener("click", fn); };
+      on("gp-cloud-sync", () => cloud.sync());
+      on("gp-cloud-keep", () => cloud.keepDevice());
+      on("gp-cloud-use", () => cloud.useCloud());
     }
 
     function reviewImport(text) {
@@ -11924,6 +11975,58 @@ function injectGameById(gameId, options = {}) {
     overlay.appendChild(statsPanel);
     overlay.appendChild(achievementsPanel);
     overlay.appendChild(achievementToast);
+
+    // ── Game Center save (the iPhone app, glitchpong-cloud.js) ───────────
+    // A card over the main menu when this iPhone and Game Center hold different
+    // saves and the player has to pick one, and while a restored save loads.
+    const cloud = GLITCH_STANDALONE && window.GlitchCloud ? window.GlitchCloud : null;
+    const cloudCard = document.createElement("div");
+    cloudCard.id = "gp-cloud-card";
+    cloudCard.classList.add("gp-mobile-panel");
+    cloudCard.style.cssText = "position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2147483649;width:min(540px,88vw);max-height:calc(100vh - 28px);box-sizing:border-box;overflow-y:auto;padding:20px 22px;border:1px solid rgba(255,209,102,.45);border-radius:20px;background:linear-gradient(180deg,rgba(8,15,28,.98),rgba(5,9,18,.98));box-shadow:0 0 40px rgba(255,209,102,.10);color:#eafcff;font:12px/1.6 monospace;pointer-events:auto;display:none;";
+    overlay.appendChild(cloudCard);
+    let cloudCardLater = false;   // DECIDE LATER: stay out of the way until the saves change again
+    let cloudCardShown = "";
+    const cloudSaveLine = (sm) => (sm
+      ? `LEVEL ${sm.level}  ·  ${sm.wins} WINS / ${sm.matches} MATCHES  ·  ${sm.coins} COINS  ·  ${sm.achievements} ACHIEVEMENTS`
+      : "NO PROGRESS YET");
+    const cloudButton = (id, label, color) => `<button type="button" id="${id}" style="flex:1;min-width:150px;padding:11px 12px;border-radius:10px;border:1px solid ${color}88;background:${color}14;color:${color};font:bold 12px monospace;letter-spacing:.08em;cursor:pointer;">${label}</button>`;
+
+    function syncCloudCard() {
+      if (!cloud) return;
+      const st = cloud.status();
+      if (st.phase !== "conflict") cloudCardLater = false;
+      const show = currentScreen === "main" && (st.phase === "restoring" || (st.phase === "conflict" && !cloudCardLater));
+      cloudCard.style.display = show ? "block" : "none";
+      const shown = show ? st.phase + "|" + cloudSaveLine(st.device) + "|" + cloudSaveLine(st.cloud) : "";
+      if (shown === cloudCardShown) return;
+      cloudCardShown = shown;
+      if (!show) { cloudCard.innerHTML = ""; return; }
+      if (st.phase === "restoring") {
+        cloudCard.innerHTML = `<div style="text-align:center;font:bold 13px monospace;letter-spacing:.12em;color:#ffd166;">GAME CENTER</div>
+          <div style="text-align:center;margin-top:6px;color:rgba(235,245,255,.8);">Restoring your progress…</div>`;
+        return;
+      }
+      cloudCard.innerHTML = `
+        <div style="font:bold 13px monospace;letter-spacing:.12em;color:#ffd166;">GAME CENTER: TWO SAVES</div>
+        <div style="margin-top:6px;color:rgba(235,245,255,.8);">This iPhone and your Game Center account hold different progress. Choose the one to keep. The other is replaced.</div>
+        <div style="margin-top:10px;font:bold 10px monospace;letter-spacing:.1em;color:#71efff;">THIS IPHONE</div>
+        <div id="gp-cloud-card-device" style="font:11px/1.5 monospace;color:rgba(235,245,255,.85);"></div>
+        <div style="margin-top:8px;font:bold 10px monospace;letter-spacing:.1em;color:#ffd166;">GAME CENTER</div>
+        <div id="gp-cloud-card-cloud" style="font:11px/1.5 monospace;color:rgba(235,245,255,.85);"></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;">${cloudButton("gp-cloud-card-keep", "KEEP THIS IPHONE'S", "#71efff")}${cloudButton("gp-cloud-card-use", "USE GAME CENTER'S", "#ffd166")}${cloudButton("gp-cloud-card-later", "DECIDE LATER", "#9fb4c6")}</div>`;
+      cloudCard.querySelector("#gp-cloud-card-device").textContent = cloudSaveLine(st.device);
+      cloudCard.querySelector("#gp-cloud-card-cloud").textContent = cloudSaveLine(st.cloud);
+      cloudCard.querySelector("#gp-cloud-card-keep").addEventListener("click", () => cloud.keepDevice());
+      cloudCard.querySelector("#gp-cloud-card-use").addEventListener("click", () => cloud.useCloud());
+      cloudCard.querySelector("#gp-cloud-card-later").addEventListener("click", () => { cloudCardLater = true; syncCloudCard(); });
+    }
+
+    if (cloud) {
+      addListener(window, "glitchpong:cloud", () => { syncCloudCard(); renderCloudBox(); });
+      // Restoring a save reloads the game, so it only happens on the main menu.
+      cloud.attach({ isIdle: () => currentScreen === "main" });
+    }
 
     const multiplayerPanel = document.createElement("div");
     const joinPanel = document.createElement("div");
@@ -12549,6 +12652,7 @@ function injectGameById(gameId, options = {}) {
       hud.style.display  = hudDisplay;
       help.style.display = isMobileDevice ? "none" : hudDisplay;
       mobilePauseBtn.style.display = isMobileDevice && currentScreen === "game" && !isPaused && !gameOver && !progScreen ? "grid" : "none";
+      syncCloudCard();
     }
 
     function showMainMenu() {
@@ -12561,6 +12665,7 @@ function injectGameById(gameId, options = {}) {
       scheduleAmbientMenuGlitch();
       syncUiForScreen();
       pongAudio.startMenuMusic();
+      if (cloud) cloud.nudge();   // back from a match: save it to Game Center
     }
 
     function hideMainMenu() {
