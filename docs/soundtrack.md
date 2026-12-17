@@ -5,7 +5,7 @@ reliable URLs. A `-1` file is the original take; `-2` is the take labelled `2`.
 
 | Song (both takes) | Where it plays | Files |
 | --- | --- | --- |
-| Sector Zero | Breakpoint's general gameplay arenas | `breakpoint/sounds/music/sector-zero-{1,2}.mp3` |
+| Sector Zero | GLITCH ARENA, and the DATA SURGE and OVERCLOCK events | `breakpoint/sounds/music/sector-zero-{1,2}.mp3` |
 | Ghosts in the Memory | MEMORY LEAK and DIGITAL CATHEDRAL | `breakpoint/sounds/music/ghosts-in-the-memory-{1,2}.mp3` |
 | Infection Protocol | VIRUS HIVE and CORRUPTED BIOS | `breakpoint/sounds/music/infection-protocol-{1,2}.mp3` |
 | Event Horizon | BLACK HOLE NEXUS | `breakpoint/sounds/music/event-horizon-{1,2}.mp3` |
@@ -29,10 +29,22 @@ the arena's `music`.
 
 THE EYE's theme always takes priority. Other arenas and bosses use the active
 glitch's theme while an event is happening, then return to their arena music.
-The arenas still on Sector Zero are GLITCH ARENA, QUANTUM REACTOR, DATA
-TUNNEL, INFINITE SERVER and BROKEN SIMULATION. Tracks for the last four have
-been generated in Suno (two takes each: Quantum Reactor, Data Tunnel, Infinite
-Server, Broken Simulation) but not downloaded.
+Four arenas have a track made for them, two takes each:
+
+| Breakpoint arena | Track | Files |
+| --- | --- | --- |
+| QUANTUM REACTOR | Quantum Reactor: dark sci-fi techno with a throbbing sub bass and phasing arpeggios | `breakpoint/sounds/music/quantum-reactor-{1,2}.mp3` |
+| DATA TUNNEL | Data Tunnel: high-speed synthwave with rushing arpeggios | `breakpoint/sounds/music/data-tunnel-{1,2}.mp3` |
+| INFINITE SERVER | Infinite Server: hypnotic minimal techno that keeps stacking layers | `breakpoint/sounds/music/infinite-server-{1,2}.mp3` |
+| BROKEN SIMULATION | Broken Simulation: glitch breakbeat with stuttering drums and tape-stop drops | `breakpoint/sounds/music/broken-simulation-{1,2}.mp3` |
+
+Each is about 2 minutes 10 seconds. The files are the Suno downloads with their
+tags and cover art removed; the audio is untouched. The descriptions are the
+briefs the tracks were generated from. Nobody has listened to them in the game
+yet, so check each one fits its arena.
+
+Only GLITCH ARENA is still on Sector Zero, which is also what a DATA SURGE or
+OVERCLOCK event switches to.
 Songs continue across sectors using the same theme, and alternate takes when
 they finish. The menu's attract game stays silent. The existing volume/mute
 controls also control recorded music, while SFX and countdown voices are kept.
