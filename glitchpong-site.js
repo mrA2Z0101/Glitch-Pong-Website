@@ -3107,6 +3107,9 @@ function injectGameById(gameId, options = {}) {
     }
 
     const pongAudio = (() => {
+      // The menu theme is mastered about 3 dB quieter than the track it replaced and the
+      // in-game music, so it plays a little higher to sit at the same loudness.
+      const MENU_MUSIC_VOLUME = 0.32;
       const SOUND_FILES = {
         gameTracks: [
           "sounds/music/in_game_music1.mp3",
@@ -3161,7 +3164,7 @@ function injectGameById(gameId, options = {}) {
           // Not yet: overflow, defrag, tilt, portal (their tracks are made but not
           // downloaded) and beat, which plays its own synthesised music.
         },
-        menuMusic: "sounds/music/Menu Music.mp3",
+        menuMusic: "sounds/music/menu_theme.mp3",
         paddleHit: "sounds/sfx/Paddle Hit Sound.mp3",
         wallBounce: "sounds/sfx/Wall Bounce Sound.mp3",
         score: "sounds/sfx/Score Sound.mp3",
@@ -3837,7 +3840,7 @@ function injectGameById(gameId, options = {}) {
         const shouldPlayIntro = !introVoicePlayedOnceEver;
         if (!shouldPlayIntro) {
           introVoicePlayedForCurrentMenu = false;
-          playMusicSource(SOUND_FILES.menuMusic, "menu", 0.22, { restart: false });
+          playMusicSource(SOUND_FILES.menuMusic, "menu", MENU_MUSIC_VOLUME, { restart: false });
           return;
         }
 
@@ -3861,7 +3864,7 @@ function injectGameById(gameId, options = {}) {
           if (menuStartCommitted) return;
           menuStartCommitted = true;
           menuSequencePending = false;
-          playMusicSource(SOUND_FILES.menuMusic, "menu", 0.22, { restart: true });
+          playMusicSource(SOUND_FILES.menuMusic, "menu", MENU_MUSIC_VOLUME, { restart: true });
         };
 
         const introPlay = introVoice.play();
@@ -3882,12 +3885,12 @@ function injectGameById(gameId, options = {}) {
           }).catch(() => {
             introVoicePlayedOnceEver = false;
             menuSequencePending = false;
-            playMusicSource(SOUND_FILES.menuMusic, "menu", 0.22, { restart: true });
+            playMusicSource(SOUND_FILES.menuMusic, "menu", MENU_MUSIC_VOLUME, { restart: true });
           });
         } else {
           introVoicePlayedOnceEver = false;
           menuSequencePending = false;
-          playMusicSource(SOUND_FILES.menuMusic, "menu", 0.22, { restart: true });
+          playMusicSource(SOUND_FILES.menuMusic, "menu", MENU_MUSIC_VOLUME, { restart: true });
         }
       }
 
