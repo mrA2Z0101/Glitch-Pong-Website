@@ -51,6 +51,7 @@ npm run sync
 | `src/index.html` | The app's only page. It loads Glitch Pong and nothing else. |
 | `build-www.mjs` | Copies the page, Glitch Pong's scripts and the images and sounds they name into `www/`. |
 | `capacitor.config.json` | App name and id, background colour, hidden status bar. |
+| `ios/App/App/Glitch*.swift` | The app's own native code: haptics and Game Center, as two small Capacitor plugins. |
 | `ios/` | The Xcode project. The app icon and launch screen are under `ios/App/App/Assets.xcassets`. |
 | `www/`, `node_modules/` | Built or downloaded. Not kept in git. |
 
@@ -68,12 +69,23 @@ The page sets `window.GLITCH_PONG_STANDALONE = true`, and `glitchpong-site.js` a
 - Save Data offers the save code but not a file download, which the app's web view
   can't do. A code copied from the website imports into the app, and the other way round.
 - Online play is always peer-to-peer (see `docs/multiplayer.md`). The admin panel is not included.
+- The main menu has a **DAILY GLITCH** button: one arena and rule twist a day, the same for
+  everyone, with a streak and a coin reward (see `docs/daily-glitch.md`).
+- The phone taps and rumbles along with the match. Settings → Controls has the
+  OFF / LIGHT / FULL switch (see `docs/haptics.md`).
+- Leaderboards and achievements go to Game Center once it is set up (see below).
 - The app is locked to landscape and is iPhone-only.
 
-`tests/standalone.test.mjs` covers the list above.
+`tests/standalone.test.mjs`, `tests/daily.test.mjs` and `tests/native.test.mjs` cover the list above.
+They don't run the Swift code or touch a real phone: how the haptics feel and whether Game
+Center accepts a score can only be checked on an iPhone.
 
 ## Before the App Store
 
+- **Game Center.** It does nothing until you add the Game Center capability in Xcode and
+  create three leaderboards and 25 achievements in App Store Connect. `docs/game-center.md`
+  has the steps and every id. It needs a paid Apple Developer Program membership; with a
+  free Apple ID the app still builds and plays, without Game Center.
 - **Bundle id.** It is `io.github.mra2z0101.glitchpong`. To use another, change `appId`
   in `capacitor.config.json` and the Bundle Identifier in Xcode's Signing tab.
 - **App icon.** The current one is the site's 128-pixel G mark enlarged to 1024 pixels,

@@ -41,6 +41,12 @@ function resolveAssetPath(path) {
 const GLITCH_STANDALONE = !!window.GLITCH_PONG_STANDALONE;
 // There the Eye's Lair opens after this many Eye survivals, not the arcade's Eye Gauntlet.
 const STANDALONE_LAIR_SURVIVALS = 5;
+// Two files only the app's page loads. Daily Glitch (glitchpong-daily.js) takes the
+// place of the arcade's daily board; haptics and Game Center (glitchpong-native.js)
+// need the app's Swift side. On the website both are null and nothing below runs.
+const DailyGlitch = GLITCH_STANDALONE && typeof GlitchDaily !== "undefined" ? GlitchDaily : null;
+const NativeHaptics = typeof GlitchNative !== "undefined" ? GlitchNative.haptics : null;
+const NativeGameCenter = typeof GlitchNative !== "undefined" ? GlitchNative.gameCenter : null;
 
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -770,6 +776,15 @@ const GlitchSave = (function() {
       return plain(v, 0);
     },
     glitchPong_bestRally_v1: (v) => { const t = GlitchRallyTape.sanitize(v); return t.hits.length ? t : null; },
+    // The iPhone app's Daily Glitch record (glitchpong-daily.js owns the shape). The
+    // website doesn't play it, but keeps it so a save can go there and come back.
+    glitchPong_daily_v1: (v) => {
+      if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+      if (typeof GlitchDaily !== "undefined") return GlitchDaily.sanitize(v);
+      const date = (x) => (typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : "");
+      const int = (x) => Math.floor(num(x) || 0);
+      return { day: date(v.day), attempts: int(v.attempts), best: int(v.best), won: v.won === true, lastWin: date(v.lastWin), streak: int(v.streak), bestStreak: int(v.bestStreak), wins: int(v.wins) };
+    },
     glitchcade_muted: (v) => (v === "1" || v === "0" || v === 1 || v === 0 || v === true || v === false ? (v === "1" || v === 1 || v === true ? "1" : "0") : null)
   };
   const RAW_STRING_KEYS = new Set(["glitchcade_muted"]);
@@ -2220,6 +2235,9 @@ function injectGameById(gameId, options = {}) {
         .gp-mobile-ui #gp-achievements-action { right:6.75% !important; top:calc(4.2% + 52px) !important; }
         .gp-mobile-ui #gp-achievements-list { grid-template-columns:1fr !important; }
         .gp-mobile-ui #gp-exit-action { left:2.5% !important; }
+        /* Two short lines on a phone, so the button stays clear of the title's G. */
+        .gp-mobile-ui #gp-daily-action { left:2.5% !important; flex-direction:column !important; align-items:flex-start !important; gap:3px !important; padding:6px 9px !important; font-size:10px !important; }
+        .gp-mobile-ui #gp-daily-action svg { display:none !important; }
         .gp-mobile-ui #gp-mode-back-action { left:2.5% !important; }
         /* Out of the middle, where it sat on top of the PLAYER 2 button. */
         .gp-mobile-ui #gp-custom-action {
@@ -2499,6 +2517,15 @@ function injectGameById(gameId, options = {}) {
     })();
     let customOpponent = "ai";   // "ai" | "local"
     let customMatch = false;     // the next/current match uses customRules (no coins or XP)
+    // DAILY GLITCH (iPhone app): today's challenge while it is being played, as
+    // GlitchDaily.challenge() returned it. Unlike a Custom match it is a normal match
+    // against the AI with a few rules changed, so it earns XP, coins and achievements.
+    let dailyMatch = null;
+    let dailyRestore = null;      // the arena and difficulty to put back afterwards
+    let dailyPanel = null, dailyBtn = null;
+    let matchBestRally = 0;       // the longest rally of this match, in hits
+    let matchEyeSurvivals = 0;    // times the Eye was survived in this match
+    let criticalRumbleAt = 0;     // when the app last started its Critical Heat rumble
     let rules = STANDARD_RULES;
     let gameOver = false;
     let winner = null;
@@ -4103,6 +4130,7 @@ function injectGameById(gameId, options = {}) {
         glitchPulse = Math.max(glitchPulse, 26);
         ballTrail = [];
         pongAudio.score(scored === "left" ? "blue" : "red");
+        hapticPoint(scored);
         return;
       }
       const a = before.ball, b = now.ball;
@@ -4112,6 +4140,7 @@ function injectGameById(gameId, options = {}) {
         glitchPulse = Math.max(glitchPulse, 8);
         triggerCameraKick(b.vx > 0 ? 10 : -10, 0, 0.008);
         pongAudio.paddleHit(owner);
+        hapticHit(owner === "blue" ? "left" : "right", 0.3, false);
       } else if (a.vy !== 0 && b.vy !== 0 && Math.sign(a.vy) !== Math.sign(b.vy) && b.vx !== 0) {
         pongAudio.wallBounce();
       }
@@ -4281,10 +4310,11 @@ function injectGameById(gameId, options = {}) {
     }
 
     // A short "+10 COINS" banner over the match summary.
-    function showCoinReward(wallet) {
+    // `custom` is { coins, detail } for a payout that isn't a plain win (Daily Glitch).
+    function showCoinReward(wallet, custom) {
       const el = document.createElement("div");
       el.className = "gp-coin-reward";
-      el.innerHTML = `<b>+${GlitchcadeWallet.COINS_PER_WIN} COINS</b><span>${wallet.coins} total // ${GLITCH_STANDALONE ? "spend them in the cosmetic locker" : "redeem prizes at the Glitchcade prize counter"}</span>`;
+      el.innerHTML = `<b>+${custom ? custom.coins : GlitchcadeWallet.COINS_PER_WIN} COINS</b><span>${custom ? custom.detail : `${wallet.coins} total // ${GLITCH_STANDALONE ? "spend them in the cosmetic locker" : "redeem prizes at the Glitchcade prize counter"}`}</span>`;
       el.style.cssText = [
         "position:absolute", "left:50%", "top:max(64px, calc(env(safe-area-inset-top) + 56px))",
         "transform:translate(-50%,-12px)", "z-index:2147483647", "pointer-events:none",
@@ -4332,6 +4362,7 @@ function injectGameById(gameId, options = {}) {
       glitchPulse = Math.max(glitchPulse, 14);
       triggerCameraKick(owner === "blue" ? -8 : 8, 0, 0.012);
       pongAudio.glitch();
+      if (mySide(owner === "blue" ? "left" : "right")) haptic("powerup");
       awardXP(GlitchProgression.XP_REWARDS.powerupPickup, "powerupPickup", owner === "blue" ? leftX + 40 : rightX - 40, canvas.height * 0.5);
       if (owner === "blue" && achievementsCount()) GlitchAchievements.count("powerups");
       // Quantum Cache perk: chance to immediately spawn another powerup
@@ -4507,6 +4538,7 @@ function injectGameById(gameId, options = {}) {
         triggerCameraKick(6 + highHeatDash * 7, direction * dashKick * 0.45, 0.006 + highHeatDash * 0.010);
         impactFreezeFrames = Math.max(impactFreezeFrames, 1);
         if (modeSelected) pongAudio.dash();
+        if (mySide("left")) haptic("dash");
         awardXP(GlitchProgression.XP_REWARDS.dashUse, "dashUse", leftX + 30, leftY);
         if (!aiVsAiMode) GlitchProgression.trackDash();
         return;
@@ -4526,6 +4558,7 @@ function injectGameById(gameId, options = {}) {
       triggerCameraKick(-(6 + highHeatDash * 7), direction * dashKick * 0.45, 0.006 + highHeatDash * 0.010);
       impactFreezeFrames = Math.max(impactFreezeFrames, 1);
       if (modeSelected) pongAudio.dash();
+      if (mySide("right")) haptic("dash");
       awardXP(GlitchProgression.XP_REWARDS.dashUse, "dashUse", rightX - 30, rightY);
       if (!aiVsAiMode) GlitchProgression.trackDash();
     }
@@ -4701,6 +4734,7 @@ function injectGameById(gameId, options = {}) {
       else if (phase.key === "2") pongAudio.countdown2();
       else if (phase.key === "1") pongAudio.countdown1();
       else if (phase.key === "GO") pongAudio.countdownGo();
+      haptic(phase.key === "GO" ? "go" : "count");
     }
 
     function advanceCountdownPhase() {
@@ -4712,6 +4746,7 @@ function injectGameById(gameId, options = {}) {
         else if (phase.key === "2") pongAudio.countdown2();
         else if (phase.key === "1") pongAudio.countdown1();
         else if (phase.key === "GO") pongAudio.countdownGo();
+        haptic(phase.key === "GO" ? "go" : "count");
       } else {
         launchBallToPlayer();
       }
@@ -4812,6 +4847,7 @@ function injectGameById(gameId, options = {}) {
       impactFreezeFrames = 2;
       pongAudio.score(dir > 0 ? "red" : "blue");     // dir points at the side that conceded
       pongAudio.glitch();
+      hapticPoint(dir > 0 ? "right" : "left");      // ...so the other side scored
     }
 
     function startFinalScoreCinematic(side) {
@@ -4859,6 +4895,9 @@ function injectGameById(gameId, options = {}) {
       pongAudio.score(victor);
       pongAudio.critical();
       pongAudio.stopMenuMusic();
+      stopRumble();
+      // Local 2P shares one phone, so whoever wins, it is a win.
+      haptic(twoPlayerMode && !onlineState.active || mySide(side === "LEFT" ? "left" : "right") ? "win" : "lose");
     }
 
     function createOrbitBall(angle, radius = 78) {
@@ -4914,6 +4953,8 @@ function injectGameById(gameId, options = {}) {
       if (!modeSelected || gameOver || finalScoreCinematic) return;
       ensureBossAssets();
       bossEncounteredThisMatch = true;
+      stopRumble();
+      haptic("eyeWake");
       if (arenaRules.id) ArenaRules.openCourt(arenaRules);   // MEMORY LEAK: the Eye's shots use the full height
       preBossActive = true;
       preBossTimer  = 0;
@@ -5286,6 +5327,8 @@ function injectGameById(gameId, options = {}) {
         // changing either score. The reward is survival/X P, not free points.
         awardXP(GlitchProgression.XP_REWARDS.bossSurvival, "bossSurvival", canvas.width / 2, canvas.height * 0.3);
         if (!aiVsAiMode) GlitchProgression.trackBossSurvival();
+        matchEyeSurvivals += 1;
+        haptic("eyeSurvived");
         if (achievementsCount()) GlitchAchievements.check();
         // Emergency Restore perk: boss survival refreshes Dash
         if (GlitchProgression.hasPerk("emergency")) {
@@ -5420,6 +5463,7 @@ function injectGameById(gameId, options = {}) {
           bossPhase = BOSS_PHASES.THROW;
           bossPhaseTimer = 0;
           pongAudio.critical();
+          if (mySide(bossData.currentTarget)) haptic("eyeShot");
         }
         return;
       }
@@ -5481,6 +5525,7 @@ function injectGameById(gameId, options = {}) {
           triggerCameraKick(10, (Math.random() - 0.5) * 8, 0.016);
           impactFreezeFrames = Math.max(impactFreezeFrames, 1);
           pongAudio.paddleHit();
+          haptic(mySide("left") ? "eyeBlock" : "rival", 1);
           pongAudio.glitch();
           if (bossData.currentOrbitIndex >= 0 && bossData.currentOrbitIndex < bossData.orbitBalls.length) {
             bossData.orbitBalls.splice(bossData.currentOrbitIndex, 1);
@@ -5511,6 +5556,7 @@ function injectGameById(gameId, options = {}) {
           triggerCameraKick(-10, (Math.random() - 0.5) * 8, 0.016);
           impactFreezeFrames = Math.max(impactFreezeFrames, 1);
           pongAudio.paddleHit();
+          haptic(mySide("right") ? "eyeBlock" : "rival", 1);
           pongAudio.glitch();
           if (bossData.currentOrbitIndex >= 0 && bossData.currentOrbitIndex < bossData.orbitBalls.length) {
             bossData.orbitBalls.splice(bossData.currentOrbitIndex, 1);
@@ -5532,6 +5578,7 @@ function injectGameById(gameId, options = {}) {
           bossPhase = BOSS_PHASES.OUTRO;
           bossPhaseTimer = 46;
           pongAudio.score();
+          haptic(mySide("left") ? "eyeHit" : "scored");
           pongAudio.glitch();
           return;
         }
@@ -5542,6 +5589,7 @@ function injectGameById(gameId, options = {}) {
           bossPhase = BOSS_PHASES.OUTRO;
           bossPhaseTimer = 46;
           pongAudio.score();
+          haptic(mySide("right") ? "eyeHit" : "scored");
           pongAudio.glitch();
           return;
         }
@@ -7144,7 +7192,8 @@ function injectGameById(gameId, options = {}) {
       const reasons = Object.entries(d.breakdown || {});
       const promptReserve = compact ? 76 : 60;
       const cosmeticReserve = (d.newCosmetics || []).length ? 36 : 0;
-      const levelReserve = (d.levelBefore !== d.levelAfter ? (compact ? 48 : 50) : 12) + cosmeticReserve;
+      const dailyReserve = d.daily && !compact ? 38 : 0;   // on a phone it goes beside the table, not under it
+      const levelReserve = (d.levelBefore !== d.levelAfter ? (compact ? 48 : 50) : 12) + cosmeticReserve + dailyReserve;
       const availableRowsH = Math.max(72, canvas.height - (xpY + 24) - promptReserve - levelReserve);
       const rowH = compact
         ? Math.max(14, Math.min(19, availableRowsH / Math.max(1, reasons.length)))
@@ -7204,6 +7253,51 @@ function injectGameById(gameId, options = {}) {
         ctx.font = `${compact ? 9 : 10}px monospace`;
         ctx.fillStyle = `rgba(255,225,160,${ca * 0.7})`;
         ctx.fillText("EQUIP IT FROM THE STORE", cx, cosY + 16);
+      }
+
+      // ── 4c. DAILY GLITCH (iPhone app) ─────────────────────────────────────
+      if (d.daily) {
+        const da = Math.min(1, Math.max(0, (progSummaryTimer - 62 - reasons.length * 5) / 20));
+        const best = d.daily.newBest ? "YOUR BEST TODAY" : `BEST TODAY ${d.daily.best}`;
+        ctx.textAlign = "center";
+        if (compact) {
+          // A phone has no room left under the table, so the result gets the column to its left.
+          const colW = Math.min(170, cx - tableHalfW - 14 - safeX);
+          const colX = safeX + colW / 2;
+          const top = tableTop + 22;
+          ctx.globalAlpha = da;
+          ctx.fillStyle = "rgba(255,209,102,0.06)";
+          ctx.strokeStyle = "rgba(255,209,102,0.45)";
+          ctx.lineWidth = 1;
+          roundRect(ctx, safeX, top, colW, 106, 10);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#ffd166";
+          ctx.font = "bold 11px monospace";
+          ctx.fillText("DAILY GLITCH", colX, top + 20, colW - 12);
+          ctx.shadowColor = "rgba(255,209,102,0.9)";
+          ctx.shadowBlur = 10;
+          ctx.font = "bold 24px monospace";
+          ctx.fillText(String(d.daily.score), colX, top + 48, colW - 12);
+          ctx.shadowBlur = 0;
+          ctx.font = "9px monospace";
+          ctx.fillStyle = "rgba(255,225,160,0.85)";
+          ctx.fillText(best, colX, top + 64, colW - 12);
+          ctx.fillStyle = "rgba(225,240,255,0.7)";
+          d.daily.notes.forEach((line, i) => ctx.fillText(line, colX, top + 82 + i * 13, colW - 12));
+          ctx.globalAlpha = 1;
+        } else {
+          const dailyY = afterTable + (d.levelBefore !== d.levelAfter ? 64 : 22) + (newCosmetics.length ? 38 : 0);
+          ctx.shadowColor = "rgba(255,209,102,0.9)";
+          ctx.shadowBlur = 10 * da;
+          ctx.font = "bold 14px monospace";
+          ctx.fillStyle = `rgba(255,209,102,${da})`;
+          ctx.fillText(`DAILY GLITCH  ${d.daily.score}  //  ${best}`, cx, dailyY, canvas.width - safeX * 2);
+          ctx.shadowBlur = 0;
+          ctx.font = "10px monospace";
+          ctx.fillStyle = `rgba(255,225,160,${da * 0.75})`;
+          ctx.fillText(d.daily.notes.join("  //  "), cx, dailyY + 16, canvas.width - safeX * 2);
+        }
       }
 
       // ── 5. PRESS R ────────────────────────────────────────────────────────
@@ -10309,6 +10403,7 @@ function injectGameById(gameId, options = {}) {
       drawBossFight();
       let status = twoPlayerMode ? "2P" : "1P";
       if (customMatch) status += ' // <span style="color:#ffd27a">CUSTOM</span>';
+      if (dailyMatch) status += ` // <span style="color:#ffd27a">DAILY: ${dailyMatch.twist.name}</span>`;
       if (gameOver) status += " // MATCH OVER";
       else if (bossModeActive) status += ' // <span style="color:#ff5a6e">SYSTEM CORRUPTED</span>';
       else if (roundFrozen && modeSelected) status += " // RELAUNCH";
@@ -10339,9 +10434,12 @@ function injectGameById(gameId, options = {}) {
 
       if (isMobileDevice) {
         const mobileDash = twoPlayerMode ? `${leftDashReady}/${rightDashReady}` : leftDashReady;
-        const mobileStatus = combo > 1 || clutchMode
-          ? `<div class="gp-mobile-hud-status">${combo > 1 ? `<span style="color:#ff8feb">COMBO x${combo}</span>` : ""}${combo > 1 && clutchMode ? " // " : ""}${clutchMode ? `<span style="color:#ff637d">CLUTCH MODE</span>` : ""}</div>`
-          : "";
+        const mobileNotes = [
+          dailyMatch ? `<span style="color:#ffd27a">DAILY: ${dailyMatch.twist.name}</span>` : "",
+          combo > 1 ? `<span style="color:#ff8feb">COMBO x${combo}</span>` : "",
+          clutchMode ? `<span style="color:#ff637d">CLUTCH MODE</span>` : ""
+        ].filter(Boolean);
+        const mobileStatus = mobileNotes.length ? `<div class="gp-mobile-hud-status">${mobileNotes.join(" // ")}</div>` : "";
         updateHUD(`<div class="gp-mobile-hud-grid"><span>L <b style="color:#7ef9ff">${leftScore}</b></span><span>R <b style="color:#ff8fab">${rightScore}</b></span><span style="color:#ffd27a">HEAT ${heatDisplay}%</span><span>DASH <b style="color:#7ef9ff">${mobileDash}</b></span></div>${mobileStatus}`);
       }
 
@@ -11182,6 +11280,7 @@ function injectGameById(gameId, options = {}) {
       achievementToast.style.opacity = "1";
       achievementToast.style.transform = "translate(-50%,0)";
       try { pongAudio.achievement(); } catch (e) {}
+      if (NativeHaptics) NativeHaptics.play("unlock");
       addTimer(setTimeout(() => {
         achievementToast.style.opacity = "0";
         achievementToast.style.transform = "translate(-50%,-140%)";
@@ -11191,6 +11290,7 @@ function injectGameById(gameId, options = {}) {
     state.listeners.push(GlitchAchievements.onUnlock((a) => {
       achievementQueue.push(a);
       addTimer(setTimeout(showNextAchievement, 0)); // let one check()'s unlocks collect first
+      addTimer(setTimeout(syncGameCenter, 60));
       if (currentScreen === "achievements") buildAchievementsPane();
     }));
     // Award anything already earned (e.g. progress from before achievements existed).
@@ -11363,6 +11463,7 @@ function injectGameById(gameId, options = {}) {
             </div>
           </div>
           <div style="margin-top:9px;padding:10px;border:1px solid rgba(255,255,255,.10);border-radius:10px;font:10px/1.55 monospace;color:rgba(225,240,255,.55);">1P: touch anywhere on the screen. LOCAL 2P: Player 1 uses the left side and Player 2 uses the right side. Keyboard rebinding remains available on desktop.</div>`;
+        addHapticsSetting(body);
         return;
       }
 
@@ -11664,6 +11765,7 @@ function injectGameById(gameId, options = {}) {
       }
       isPaused = true;
       releaseHeldControls();
+      stopRumble();
       refreshPauseAudioIndicators();
       syncUiForScreen();
     }
@@ -12544,6 +12646,7 @@ function injectGameById(gameId, options = {}) {
       arenaPanel.style.display      = currentScreen === "arena"      ? "block" : "none";
       difficultyPanel.style.display = currentScreen === "difficulty" ? "block" : "none";
       customPanel.style.display     = currentScreen === "custom"     ? "block" : "none";
+      if (dailyPanel) dailyPanel.style.display = currentScreen === "daily" ? "block" : "none";
       pauseMenu.style.display       = currentScreen === "game" && isPaused ? "block" : "none";
       const hudDisplay = currentScreen === "game" && !isPaused ? "block" : "none";
       hud.style.display  = hudDisplay;
@@ -12559,6 +12662,7 @@ function injectGameById(gameId, options = {}) {
       resetMenuDemo();
       triggerMenuGlitch();
       scheduleAmbientMenuGlitch();
+      refreshDailyButton();
       syncUiForScreen();
       pongAudio.startMenuMusic();
     }
@@ -12592,7 +12696,8 @@ function injectGameById(gameId, options = {}) {
     }
 
     function beginMode(twoPlayers) {
-      rules = customMatch ? Object.freeze(Object.assign({}, STANDARD_RULES, customRules)) : STANDARD_RULES;
+      rules = dailyMatch ? Object.freeze(Object.assign({}, STANDARD_RULES, dailyMatch.rules))
+        : customMatch ? Object.freeze(Object.assign({}, STANDARD_RULES, customRules)) : STANDARD_RULES;
       WIN_SCORE = rules.winScore;
       BALL_R = Math.round(BASE_BALL_R * rules.ballSize);
       pongAudio.primeFromGesture();
@@ -12635,6 +12740,8 @@ function injectGameById(gameId, options = {}) {
       matchMaxDeficit = 0;
       matchStartLevel  = GlitchProgression.level;
       matchRallyHits = 0;
+      matchBestRally = 0;
+      matchEyeSurvivals = 0;
       progScreen = null;
       xpFloats = [];
       matchWinner = null;
@@ -12651,6 +12758,15 @@ function injectGameById(gameId, options = {}) {
 
     function returnToMainMenu() {
       disconnectOnline();
+      stopRumble();
+      if (dailyMatch) {
+        // Put back the arena and difficulty the player had before the daily.
+        const played = getArena();
+        if (played.cleanup) played.cleanup();
+        if (dailyRestore) { currentArenaId = dailyRestore.arenaId; aiDifficulty = dailyRestore.difficulty; aiVsAiMode = dailyRestore.aiVsAi; }
+        dailyMatch = null;
+        dailyRestore = null;
+      }
       rules = STANDARD_RULES;
       WIN_SCORE = STANDARD_RULES.winScore;
       BALL_R = BASE_BALL_R;
@@ -12990,6 +13106,263 @@ function injectGameById(gameId, options = {}) {
 
     overlay.appendChild(arenaPanel);
 
+    // ═══════════════════════════════════════════════════════════════════════
+    // THE IPHONE APP: haptics, Game Center and Daily Glitch.
+    // All three do nothing on the website, where their files aren't loaded.
+    // ═══════════════════════════════════════════════════════════════════════
+
+    // ── Haptics (glitchpong-native.js has the patterns; docs/haptics.md) ────
+    // Is this paddle the person holding the phone? Against the AI that is the
+    // left one, in local 2P both, online whichever side you were given, and in
+    // AI vs AI neither.
+    function mySide(side) {
+      if (aiVsAiMode) return false;
+      if (onlineState.active) return !!onlineState.session && onlineState.session.side === side;
+      return twoPlayerMode || side === "left";
+    }
+    // Only in a match: the menu's demo rally plays through the same code.
+    // Returns true if the app played it.
+    function haptic(name, heat) {
+      return !!NativeHaptics && modeSelected && currentScreen === "game" && !aiVsAiMode && NativeHaptics.play(name, heat);
+    }
+    // A return. Your own is a tap that hardens with Heat; the other paddle's is faint.
+    function hapticHit(side, heat, strike) {
+      haptic(mySide(side) ? (strike ? "strike" : "hit") : "rival", heat);
+    }
+    function hapticPoint(scorer) {
+      stopRumble();
+      haptic((twoPlayerMode && !onlineState.active) || mySide(scorer) ? "scored" : "conceded");
+    }
+    function stopRumble() {
+      if (!criticalRumbleAt) return;
+      criticalRumbleAt = 0;
+      if (NativeHaptics) NativeHaptics.stop();
+    }
+    // A light tick under every menu button. (The haptics setting plays a sample instead.)
+    addListener(overlay, "click", (event) => {
+      const button = NativeHaptics && event.target && event.target.closest ? event.target.closest("button") : null;
+      if (button && !button.hasAttribute("data-haptics-level")) NativeHaptics.play("ui");
+    }, true);
+
+    // The setting, on a phone's Settings → Controls tab.
+    function addHapticsSetting(body) {
+      if (!NativeHaptics || !NativeHaptics.available) return;
+      const card = document.createElement("div");
+      card.style.cssText = "margin-top:9px;padding:12px;border:1px solid rgba(255,209,102,.24);border-radius:12px;background:rgba(255,209,102,.04);";
+      card.innerHTML = `
+        <div style="font:bold 13px monospace;color:#ffd166;letter-spacing:.08em;">HAPTICS</div>
+        <div style="display:flex;gap:6px;margin-top:9px;">${[["off", "OFF"], ["light", "LIGHT"], ["full", "FULL"]].map(([value, text]) => {
+          const on = NativeHaptics.level === value;
+          return `<button type="button" data-haptics-level="${value}" aria-pressed="${on}" style="flex:1;padding:6px 8px;border-radius:9px;border:1px solid ${on ? "rgba(255,209,102,.85)" : "rgba(255,255,255,.14)"};background:${on ? "rgba(255,209,102,.16)" : "rgba(255,255,255,.03)"};color:${on ? "#ffe39a" : "#9fb1c4"};font:bold 12px monospace;cursor:pointer;">${text}</button>`;
+        }).join("")}</div>
+        <div style="margin-top:8px;font:10px/1.55 monospace;color:rgba(225,240,255,.55);">A tap on each of your returns that gets harder with Heat, a thud when you dash, a rumble through Critical Heat and a double tick when the Eye throws at you.</div>`;
+      card.querySelectorAll("[data-haptics-level]").forEach((btn) => btn.addEventListener("click", () => {
+        NativeHaptics.level = btn.getAttribute("data-haptics-level");
+        NativeHaptics.play("hit", 0.6);
+        rebuildControlsPane();
+      }));
+      body.appendChild(card);
+    }
+
+    // ── Game Center (docs/game-center.md) ───────────────────────────────────
+    // Sends whatever has moved since the last call: the two all-time
+    // leaderboards and every achievement's progress.
+    function syncGameCenter() {
+      if (!NativeGameCenter || !NativeGameCenter.available) return;
+      const p = GlitchProgression.data || {};
+      NativeGameCenter.sync({ rally: p.longestRally || 0, eye: p.bossSurvivals || 0, achievements: GlitchAchievements.list() });
+    }
+    // Opens Game Center over the menu. iOS shows its own sign-in sheet only once,
+    // at launch; after that a signed-out player has to use the Settings app.
+    function openGameCenter(view, board, note) {
+      if (!NativeGameCenter) return;
+      const open = () => NativeGameCenter.show(view, board);
+      if (NativeGameCenter.state.signedIn) { open(); return; }
+      NativeGameCenter.signIn().then((signedIn) => {
+        if (signedIn) open();
+        else if (note) note.textContent = "GAME CENTER IS SIGNED OUT. SIGN IN FROM THE SETTINGS APP, THEN COME BACK.";
+      });
+    }
+    function gameCenterButton(label, view, color) {
+      const wrap = document.createElement("div");
+      wrap.style.cssText = "margin-top:14px;text-align:center;";
+      wrap.innerHTML = `<button type="button" style="padding:10px 18px;border-radius:12px;border:1px solid ${color}66;background:${color}14;color:${color};font:bold 12px monospace;letter-spacing:.1em;cursor:pointer;">${label}</button><div style="min-height:0;margin-top:6px;font:10px/1.5 monospace;color:#ffb3c7;"></div>`;
+      wrap.firstChild.addEventListener("click", () => { triggerMenuGlitch(); openGameCenter(view, null, wrap.lastChild); });
+      return wrap;
+    }
+    if (NativeGameCenter && NativeGameCenter.available) {
+      achievementsBackBtn.before(gameCenterButton("GAME CENTER ACHIEVEMENTS", "achievements", "#ffd166"));
+      statsBackBtn.before(gameCenterButton("GAME CENTER LEADERBOARDS", "leaderboards", "#71efff"));
+      state.listeners.push(NativeGameCenter.onChange(() => syncGameCenter()));
+      NativeGameCenter.signIn();
+    }
+
+    // ── Daily Glitch (glitchpong-daily.js has the rules; docs/daily-glitch.md) ─
+    function readDaily() {
+      try { return DailyGlitch.sanitize(JSON.parse(localStorage.getItem(DailyGlitch.KEY) || "null")); }
+      catch (e) { return DailyGlitch.fresh(); }
+    }
+    function dailyArena(today) {
+      return ARENA_REGISTRY.find((a) => a.id === today.arena && !arenaLocked(a)) || ARENA_REGISTRY[0];
+    }
+
+    function startDailyMatch() {
+      const today = DailyGlitch && DailyGlitch.challenge();
+      if (!today) return;
+      dailyRestore = { arenaId: currentArenaId, difficulty: aiDifficulty, aiVsAi: aiVsAiMode };
+      dailyMatch = today;
+      customMatch = false;
+      aiVsAiMode = false;
+      aiDifficulty = today.difficulty;
+      currentArenaId = dailyArena(today).id;
+      beginMode(false);
+    }
+
+    // Scores a finished daily match, keeps the streak and pays today's first win.
+    // Returns what the summary screen shows.
+    function finishDailyMatch(won, playerScore, opponentScore, paidForWin) {
+      const out = DailyGlitch.record(readDaily(), dailyMatch.date, {
+        won, playerScore, opponentScore, bestRally: matchBestRally, eyeSurvivals: matchEyeSurvivals
+      });
+      try { localStorage.setItem(DailyGlitch.KEY, JSON.stringify(out.state)); } catch (e) {}
+      const days = `${out.streak} DAY${out.streak === 1 ? "" : "S"}`;
+      if (out.firstWin) {
+        const wallet = GlitchcadeWallet.award(out.coins);
+        showCoinReward(wallet, {
+          coins: out.coins + (paidForWin ? GlitchcadeWallet.COINS_PER_WIN : 0),
+          detail: `${GlitchcadeWallet.COINS_PER_WIN} FOR THE WIN + ${out.coins} DAILY GLITCH // STREAK ${days}`
+        });
+      } else if (paidForWin) showCoinReward(GlitchcadeWallet.get());
+      // The leaderboard is today's, so a match that ran past the reset isn't sent.
+      if (out.newBest && out.score > 0 && NativeGameCenter && DailyGlitch.dayKey() === dailyMatch.date) NativeGameCenter.submit("daily", out.score);
+      const now = DailyGlitch.view(out.state, dailyMatch.date);
+      // Two short lines for the summary screen.
+      const notes = out.firstWin ? [`STREAK ${days}`, `+${out.coins} DAILY COINS`]
+        : now.wonToday ? ["TODAY'S WIN IS ALREADY IN", `STREAK ${days}`]
+        : now.streak > 0 ? ["WIN BEFORE THE RESET", `TO KEEP YOUR ${now.streak}-DAY STREAK`]
+        : ["WIN BEFORE THE RESET", `FOR +${now.reward} COINS`];
+      return { score: out.score, best: out.state.best, newBest: out.newBest, notes };
+    }
+
+    function refreshDailyButton() {
+      if (!dailyBtn) return;
+      const now = DailyGlitch.view(readDaily());
+      const chip = now.wonToday ? `✓ ${now.streak} DAY${now.streak === 1 ? "" : "S"}` : `+${now.reward} COINS`;
+      dailyBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z"/></svg><span>DAILY GLITCH</span><span style="padding:2px 7px;border-radius:7px;background:${now.wonToday ? "rgba(143,245,177,.14)" : "rgba(255,209,102,.16)"};color:${now.wonToday ? "#8ff5b1" : "#ffd166"};letter-spacing:.04em;">${chip}</span>`;
+    }
+
+    let dailyTicker = 0;
+    let dailyShownDate = "";
+    function buildDailyPanel() {
+      const today = DailyGlitch.challenge();
+      dailyShownDate = today.date;
+      const now = DailyGlitch.view(readDaily(), today.date);
+      const arena = dailyArena(today);
+      const S = DailyGlitch.SCORE;
+      const winScore = today.rules.winScore || STANDARD_RULES.winScore;
+      const [, month, day] = today.date.split("-").map(Number);
+      const dateLabel = `${day} ${["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"][month - 1]}`;
+      const box = (label, value, color) => `<div style="flex:1;min-width:0;padding:7px 6px;border-radius:10px;border:1px solid rgba(255,255,255,.10);background:rgba(255,255,255,.03);text-align:center;"><div style="font:9px monospace;letter-spacing:.1em;color:#7d8fa3;">${label}</div><div style="margin-top:2px;font:bold 13px monospace;color:${color};">${value}</div></div>`;
+      dailyPanel.innerHTML = `
+        <div class="gp-arena-title" style="text-align:center;font:bold 25px/1.1 monospace;letter-spacing:.16em;color:#ff9de3;text-shadow:0 0 20px rgba(255,88,217,.25);">DAILY GLITCH</div>
+        <div style="text-align:center;margin:4px 0 12px;font:11px monospace;color:#8a7f9c;letter-spacing:.08em;">${dateLabel} // ONE CHALLENGE, THE SAME FOR EVERYONE // NEXT IN <span data-daily-countdown style="color:#ffd166;"></span></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div style="padding:11px 12px;border-radius:14px;border:1px solid ${arenaRgba(arena, 0.6)};background:${arenaRgba(arena, 0.09)};">
+            <div style="font:9px monospace;letter-spacing:.14em;color:${arenaRgba(arena, 0.7)};">ARENA</div>
+            <div style="margin-top:3px;font:bold 16px/1.15 monospace;letter-spacing:.05em;color:${arena.accent};">${arena.name}</div>
+            <div style="margin-top:5px;font:10px/1.5 monospace;color:rgba(225,240,255,.6);">${arena.desc}</div>
+          </div>
+          <div style="padding:11px 12px;border-radius:14px;border:1px solid rgba(255,209,102,.55);background:rgba(255,209,102,.07);">
+            <div style="font:9px monospace;letter-spacing:.14em;color:rgba(255,209,102,.7);">TODAY'S TWIST</div>
+            <div style="margin-top:3px;font:bold 16px/1.15 monospace;letter-spacing:.05em;color:#ffd166;">${today.twist.name}</div>
+            <div style="margin-top:5px;font:10px/1.5 monospace;color:rgba(225,240,255,.6);">${today.twist.desc}</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:7px;margin-top:10px;">
+          ${box("STREAK", `${now.streak} DAY${now.streak === 1 ? "" : "S"}`, now.streak ? "#ff9de3" : "#9fb1c4")}
+          ${box("TODAY", now.wonToday ? "WON ✓" : `WIN FOR +${now.reward}`, now.wonToday ? "#8ff5b1" : "#ffd166")}
+          ${box("BEST TODAY", now.attempts ? String(now.best) : "—", "#71efff")}
+          ${box("BEST STREAK", String(now.bestStreak), "#9fb1c4")}
+        </div>
+        <div style="margin-top:9px;font:10px/1.6 monospace;color:rgba(225,240,255,.5);text-align:center;">VS THE ${today.difficulty.toUpperCase()} AI, FIRST TO ${winScore}. XP, COINS AND ACHIEVEMENTS COUNT AS USUAL. PLAY AS OFTEN AS YOU LIKE: YOUR BEST SCORE STANDS.<br>SCORE: ${S.win} FOR THE WIN · ${S.point} A POINT · ${S.conceded} A POINT CONCEDED · ${S.rallyHit} A HIT IN YOUR LONGEST RALLY (UP TO ${S.rallyCap}) · ${S.eye} FOR SURVIVING THE EYE</div>
+        <div data-daily-note style="margin-top:4px;text-align:center;font:10px/1.5 monospace;color:#ffb3c7;"></div>
+        <div class="gp-online-button-row gp-mobile-sticky-actions" style="display:flex;gap:10px;margin-top:10px;">
+          <button type="button" data-daily-action="back" style="padding:12px 16px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:rgba(255,255,255,.03);color:#9ab2c4;font:bold 12px monospace;cursor:pointer;">← BACK</button>
+          ${NativeGameCenter && NativeGameCenter.available ? `<button type="button" data-daily-action="board" style="padding:12px 16px;border:1px solid rgba(113,239,255,.4);border-radius:10px;background:rgba(113,239,255,.06);color:#8ff5ff;font:bold 12px monospace;cursor:pointer;">LEADERBOARD</button>` : ""}
+          <button type="button" data-daily-action="play" style="flex:1;padding:12px;border:1px solid rgba(255,88,217,.65);border-radius:10px;background:rgba(255,88,217,.14);color:#ffc4f0;font:bold 14px monospace;letter-spacing:.1em;cursor:pointer;">${now.attempts ? "PLAY AGAIN" : "PLAY"} →</button>
+        </div>`;
+      dailyPanel.querySelector('[data-daily-action="back"]').addEventListener("click", () => { triggerMenuGlitch(); showMainMenu(); });
+      dailyPanel.querySelector('[data-daily-action="play"]').addEventListener("click", () => {
+        pongAudio.primeFromGesture();
+        triggerMenuGlitch();
+        startDailyMatch();
+      });
+      const board = dailyPanel.querySelector('[data-daily-action="board"]');
+      if (board) board.addEventListener("click", () => { triggerMenuGlitch(); openGameCenter("leaderboards", "daily", dailyPanel.querySelector("[data-daily-note]")); });
+      tickDailyPanel();
+    }
+
+    // The countdown to the next challenge. When it runs out with the panel open,
+    // the panel is rebuilt for the new day.
+    function tickDailyPanel() {
+      if (DailyGlitch.dayKey() !== dailyShownDate) { buildDailyPanel(); return; }
+      const el = dailyPanel.querySelector("[data-daily-countdown]");
+      if (!el) return;
+      const left = Math.ceil(DailyGlitch.msUntilNext() / 1000);
+      const two = (n) => String(n).padStart(2, "0");
+      el.textContent = `${two(Math.floor(left / 3600))}:${two(Math.floor(left / 60) % 60)}:${two(left % 60)}`;
+    }
+
+    function showDailyMenu() {
+      currentScreen = "daily";
+      buildDailyPanel();
+      syncUiForScreen();
+      dailyPanel.scrollTop = 0;
+      clearInterval(dailyTicker);
+      dailyTicker = setInterval(() => {
+        if (currentScreen !== "daily") { clearInterval(dailyTicker); return; }
+        tickDailyPanel();
+      }, 1000);
+    }
+
+    if (DailyGlitch) {
+      dailyPanel = document.createElement("div");
+      dailyPanel.id = "gp-daily-panel";
+      dailyPanel.classList.add("gp-mobile-panel");
+      dailyPanel.style.cssText = [
+        "position:absolute", "left:50%", "top:50%", "transform:translate(-50%,-50%)",
+        "z-index:2147483648", "width:min(760px,94vw)", "max-height:calc(100% - 24px)",
+        "overflow-y:auto", "box-sizing:border-box", "padding:22px 26px 18px",
+        "border:1px solid rgba(255,88,217,.34)", "border-radius:24px",
+        "background:linear-gradient(180deg,rgba(16,9,24,.97),rgba(6,7,18,.97))",
+        "box-shadow:0 0 40px rgba(255,88,217,.13),0 0 70px rgba(103,239,255,.07)",
+        "color:#eafcff", "font:15px/1.5 monospace", "pointer-events:auto", "display:none"
+      ].join(";");
+      overlay.appendChild(dailyPanel);
+
+      // On the main menu's top-left corner, where the website has EXIT TO ARCADE.
+      dailyBtn = document.createElement("button");
+      dailyBtn.id = "gp-daily-action";
+      dailyBtn.type = "button";
+      dailyBtn.setAttribute("aria-label", "Daily Glitch");
+      dailyBtn.style.cssText = [
+        "position:absolute", "left:3.2%", "top:4.2%", "z-index:4",
+        "display:flex", "align-items:center", "gap:8px", "padding:9px 12px", "min-height:44px", "box-sizing:border-box",
+        "border:1px solid rgba(255,88,217,.6)", "border-radius:12px",
+        "background:rgba(9,14,26,.86)", "color:#ff9de3",
+        "font:bold 11px monospace", "letter-spacing:.10em", "cursor:pointer",
+        "box-shadow:0 0 16px rgba(255,88,217,.18)", "pointer-events:auto"
+      ].join(";");
+      dailyBtn.addEventListener("click", () => {
+        pongAudio.primeFromGesture();
+        triggerMenuGlitch();
+        showDailyMenu();
+      });
+      mainMenu.appendChild(dailyBtn);
+      state.listeners.push(() => clearInterval(dailyTicker));
+      refreshDailyButton();
+    }
+
     // ── Menu attract-mode renderer ─────────────────────────────────────────
     // Runs every frame while modeSelected is false (main menu, mode select,
     // settings, difficulty screens). Always renders the CLASSIC arena so the
@@ -13141,7 +13514,8 @@ function injectGameById(gameId, options = {}) {
           const playerScore = profileSide === "left" ? leftScore : rightScore;
           const opponentScore = profileSide === "left" ? rightScore : leftScore;
           // Beating the AI pays out arcade coins (local 2P and AI vs AI don't).
-          if (playerWon && !aiVsAiMode && !twoPlayerMode && !customMatch) showCoinReward(GlitchcadeWallet.awardWin());
+          const winWallet = playerWon && !aiVsAiMode && !twoPlayerMode && !customMatch ? GlitchcadeWallet.awardWin() : null;
+          if (winWallet && !dailyMatch) showCoinReward(winWallet);   // a daily match shows its own banner below
           const summaryResult = (aiVsAiMode || customMatch)
             ? { totalXP: 0, breakdown: {} }
             : GlitchProgression.endMatch(playerWon, clutchMode, {
@@ -13164,10 +13538,12 @@ function injectGameById(gameId, options = {}) {
             breakdown:   summaryResult.breakdown  || {},
             levelBefore: matchStartLevel,
             levelAfter:  GlitchProgression.level,
-            newCosmetics
+            newCosmetics,
+            daily: dailyMatch ? finishDailyMatch(playerWon, playerScore, opponentScore, !!winWallet) : null
           };
           progSummaryTimer = 0;
           progScreen = "matchSummary";
+          syncGameCenter();
         }
         scheduleFrame();
         return;
@@ -13531,6 +13907,7 @@ function injectGameById(gameId, options = {}) {
           if (leftState.shieldTimer > 0) { vx *= 0.96; vy *= 0.98; }
           heat = Math.min(HEAT_MAX, heat + HEAT_PER_HIT * rules.heatRate * (1 - GlitchProgression.getPerkStat("heatResistance")));
           rallyHits += 1; matchRallyHits++; combo += 1; comboTimer = COMBO_MAX_TIME;
+          if (matchRallyHits > matchBestRally) matchBestRally = matchRallyHits;
           if (arenaRules.id) arenaOnReturn("left");
           ballOwner = "blue";
           awardXP(GlitchProgression.XP_REWARDS.paddleHit, "paddleHit", leftX + paddleW + 20, ballY);
@@ -13542,6 +13919,7 @@ function injectGameById(gameId, options = {}) {
           if (!aiVsAiMode) GlitchRallyTape.hit(matchRallyHits, "left", ballY / canvas.height);
           if (matchRallyHits % 5 === 0 && achievementsCount()) GlitchAchievements.check();
           updateColorCharge("left"); pongAudio.paddleHitCharged(colorCharge, "blue");
+          hapticHit("left", returnHeat, leftState.powerStrikeReady);
           glitchPulse = Math.max(glitchPulse, 8 + Math.min(10, Math.floor(returnHeat * 10)));
           triggerCameraKick(10 + returnHeat * 10, (Math.random() - 0.5) * (6 + returnHeat * 6), 0.008 + returnHeat * 0.012);
           impactFreezeFrames = Math.max(impactFreezeFrames, 1);
@@ -13563,6 +13941,7 @@ function injectGameById(gameId, options = {}) {
           if (rightState.shieldTimer > 0) { vx *= 0.96; vy *= 0.98; }
           heat = Math.min(HEAT_MAX, heat + HEAT_PER_HIT * rules.heatRate * (1 - GlitchProgression.getPerkStat("heatResistance")));
           rallyHits += 1; matchRallyHits++; combo += 1; comboTimer = COMBO_MAX_TIME;
+          if (matchRallyHits > matchBestRally) matchBestRally = matchRallyHits;
           if (arenaRules.id) arenaOnReturn("right");
           ballOwner = "red";
           awardXP(GlitchProgression.XP_REWARDS.paddleHit, "paddleHit", rightX - 20, ballY);
@@ -13571,6 +13950,7 @@ function injectGameById(gameId, options = {}) {
           if (!aiVsAiMode) GlitchRallyTape.hit(matchRallyHits, "right", ballY / canvas.height);
           if (matchRallyHits % 5 === 0 && achievementsCount()) GlitchAchievements.check();
           updateColorCharge("right"); pongAudio.paddleHitCharged(colorCharge, "red");
+          hapticHit("right", returnHeat, rightState.powerStrikeReady);
           glitchPulse = Math.max(glitchPulse, 8 + Math.min(10, Math.floor(returnHeat * 10)));
           triggerCameraKick(-(10 + returnHeat * 10), (Math.random() - 0.5) * (6 + returnHeat * 6), 0.008 + returnHeat * 0.012);
           impactFreezeFrames = Math.max(impactFreezeFrames, 1);
@@ -13620,6 +14000,7 @@ function injectGameById(gameId, options = {}) {
             triggerCameraKick(14, (Math.random() - 0.5) * 10, 0.014);
             impactFreezeFrames = Math.max(impactFreezeFrames, 2);
             pongAudio.paddleHit();
+            hapticHit("left", 1, false);
           } else {
             const colorMatchBonusL = !rules.ownGoal ? 1 : criticalHeat ? 3 : 2;
             rightScore += ballOwner === "blue" ? colorMatchBonusL : 1;
@@ -13644,6 +14025,7 @@ function injectGameById(gameId, options = {}) {
             triggerCameraKick(-14, (Math.random() - 0.5) * 10, 0.014);
             impactFreezeFrames = Math.max(impactFreezeFrames, 2);
             pongAudio.paddleHit();
+            hapticHit("right", 1, false);
           } else {
             const colorMatchBonusR = !rules.ownGoal ? 1 : criticalHeat ? 3 : 2;
             leftScore += ballOwner === "red" ? colorMatchBonusR : 1;
@@ -13666,6 +14048,11 @@ function injectGameById(gameId, options = {}) {
         criticalHeatTimer = 160; glitchPulse = Math.max(glitchPulse, 20);
         if (achievementsCount()) GlitchAchievements.count("criticalHeat");
       }
+      // The app rumbles for as long as Critical Heat lasts: one pattern a second,
+      // each a little over a second long (PATTERNS.critical in glitchpong-native.js).
+      if (criticalHeat) {
+        if (Date.now() - criticalRumbleAt >= 1000 && haptic("critical")) criticalRumbleAt = Date.now();
+      } else if (wasCritical) stopRumble();
       // Track the biggest deficit the player (left side) faced this match.
       if (rightScore - leftScore > matchMaxDeficit) matchMaxDeficit = rightScore - leftScore;
 
@@ -13719,6 +14106,7 @@ function injectGameById(gameId, options = {}) {
       if (currentScreen === "online-lobby") { disconnectOnline(); showModeMenu(); return; }
       if (currentScreen === "multiplayer" || currentScreen === "online-join") { showModeMenu(); return; }
       if (currentScreen === "custom") { showModeMenu(); return; }
+      if (currentScreen === "daily") { showMainMenu(); return; }
       if (currentScreen === "settings" || currentScreen === "stats" || currentScreen === "achievements" || currentScreen === "store" || currentScreen === "mode") { showMainMenu(); return; }
       if (currentScreen === "main") exitToHost();
     }
