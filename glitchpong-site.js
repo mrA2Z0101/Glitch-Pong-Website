@@ -47,6 +47,11 @@ const STANDALONE_LAIR_SURVIVALS = 5;
 const DailyGlitch = GLITCH_STANDALONE && typeof GlitchDaily !== "undefined" ? GlitchDaily : null;
 const NativeHaptics = typeof GlitchNative !== "undefined" ? GlitchNative.haptics : null;
 const NativeGameCenter = typeof GlitchNative !== "undefined" ? GlitchNative.gameCenter : null;
+// What the maps pulse to. glitchpong-beats.js is where the beats fall in each
+// music track, and glitchpong-music.js turns "the song is 73 seconds in" into a
+// beat. On a page without them nothing pulses.
+const MusicSignal = typeof GlitchMusic !== "undefined" ? GlitchMusic : null;
+const MusicBeats = typeof GlitchBeats !== "undefined" ? GlitchBeats : null;
 
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2365,6 +2370,14 @@ function injectGameById(gameId, options = {}) {
       const savedPerformance = JSON.parse(localStorage.getItem(PERFORMANCE_STORAGE_KEY) || "null");
       batterySaverEnabled = !!(savedPerformance && savedPerformance.batterySaver);
     } catch (error) {}
+    // Whether the court pulses with the music (Settings > Appearance). Its own
+    // record: the arcade rewrites the one above whole when it flips battery saver.
+    const BEAT_PULSE_STORAGE_KEY = "glitchPong_beatPulse_v1";
+    let beatPulseEnabled = true;
+    try {
+      const savedPulse = JSON.parse(localStorage.getItem(BEAT_PULSE_STORAGE_KEY) || "null");
+      beatPulseEnabled = !(savedPulse && savedPulse.on === false);
+    } catch (error) {}
     let adaptiveQualityLevel = isMobileDevice ? 1 : 2; // 0 low, 1 balanced, 2 high
     let measuredFps = 60;
     let qualitySampleStart = 0;
@@ -3219,6 +3232,7 @@ function injectGameById(gameId, options = {}) {
       let menuSequencePending = false;
       let currentMusic = null;
       let currentMusicKey = null;
+      let currentMusicFile = null;      // which of SOUND_FILES is playing, for musicClock()
       let currentMatchTrackIndex = -1;
       let lastMatchTrackIndex = -1;
       let currentMatchPlaylistKey = null;
@@ -3440,6 +3454,7 @@ function injectGameById(gameId, options = {}) {
         stopCurrentMusic(true);
         currentMusic = createAudio(file, { loop: true, volume });
         currentMusicKey = key;
+        currentMusicFile = file;
         currentMusic.play().catch(() => {});
       }
 
@@ -3986,6 +4001,12 @@ function injectGameById(gameId, options = {}) {
         countdownGo() { playOneShot("countdownGo", { volume: 0.62, duck: 0.28, duckDuration: 260 }); },
         beatStep, beatHit, thunder, mapSfx,
         isMusicEnabled() { return musicEnabled; },
+        // Which track is playing and how far in, for the maps that move with it
+        // (updateMusicSignal). Null when nothing is.
+        musicClock() {
+          if (!currentMusic || !musicEnabled || visibilitySuspended || currentMusic.paused) return null;
+          return { file: currentMusicFile, time: currentMusic.currentTime || 0, rate: currentMusic.playbackRate || 1 };
+        },
         isSfxEnabled() { return sfxEnabled; },
         setMusicEnabled(enabled) {
           musicEnabled = !!enabled;
@@ -6372,6 +6393,116 @@ function injectGameById(gameId, options = {}) {
       }
     }
 
+    // ═══════════════════════════════════════════════════════════════════════
+    // THE MAPS MOVE WITH THE MUSIC (docs/music-reactive.md)
+    // One signal for every map: the beat of the song that is playing, how much
+    // is going on in it, and Heat. The music decides when the court pulses and
+    // Heat decides how hard. Looks only: nothing here may move the ball, because
+    // online each player hears a different track.
+    // ═══════════════════════════════════════════════════════════════════════
+    const MUSIC_LOOK = {
+      rest: 0.35,           // share of full strength at no Heat; Critical Heat is full
+      quiet: 0.55,          // ...and in the quietest passage of a song
+      standIn: 0.6,         // ...and on the stand-in clock, when no song is being followed
+      calm: 0.3,            // ...and for someone who asked their device for less motion
+      ease: 0.12,           // how fast the strength moves towards where it should be
+      corners: [0.02, 0.12, 0.08],   // corner glow: always on, added by a beat, added by a bar
+      centre: [0.04, 0.30, 0.12],    // centre band
+      walls: [0.05, 0.32, 0.14],     // top and bottom walls
+      centreWidth: [5, 20, 14],      // half-width of the centre band in pixels, the same three
+      wallDepth: [4, 18, 14]         // how far the wall glow reaches into the court
+    };
+    let musicSignal = MusicSignal ? MusicSignal.quiet() : null;
+    let musicAmp = 0;                // how hard the court is pulsing right now, 0 to 1
+    let musicSignalAt = 0;
+    const musicFollow = { time: null, file: null };
+    const musicFree = { phase: 0 };
+    let musicTint = "113,239,255", musicTintFor = null;
+
+    // Once a frame, before anything is drawn.
+    function updateMusicSignal() {
+      if (!MusicSignal) return;
+      const now = performance.now();
+      const dt = Math.min(0.1, Math.max(0, (now - musicSignalAt) / 1000));
+      musicSignalAt = now;
+      const hr = getHeatRatio();
+      const playing = pongAudio.musicClock();
+      const entry = playing && MusicBeats ? MusicBeats.tracks[playing.file] : null;
+      if (currentArenaId === "beat") {
+        // BEAT DROP keeps its own beat (and makes its own music to it).
+        musicSignal = MusicSignal.fromPhase(beatClock(), arenaRules.id === "beat" ? arenaRules.beat.bpm : MusicSignal.freeBpm(0), 0.45 + 0.55 * hr);
+      } else if (entry) {
+        if (musicFollow.file !== playing.file) { musicFollow.file = playing.file; musicFollow.time = null; }
+        musicSignal = MusicSignal.at(MusicSignal.track(entry, MusicBeats.energyStep), MusicSignal.follow(musicFollow, playing.time, dt, playing.rate));
+      } else {
+        // Music off, or a track nobody has run scripts/make-beats.mjs on.
+        musicFollow.file = null;
+        musicSignal = MusicSignal.free(musicFree, hr, dt);
+      }
+
+      let want = 0;
+      if (beatPulseEnabled && !savingPower() && modeSelected && currentScreen === "game" && !isPaused && !gameOver && !progScreen) {
+        want = Math.min(1, rules.fx) * (calmFlashes ? MUSIC_LOOK.calm : 1)
+          * (MUSIC_LOOK.rest + (1 - MUSIC_LOOK.rest) * hr)
+          * (MUSIC_LOOK.quiet + (1 - MUSIC_LOOK.quiet) * musicSignal.energy)
+          * (musicSignal.live ? 1 : MUSIC_LOOK.standIn);
+      }
+      musicAmp += (want - musicAmp) * MUSIC_LOOK.ease;
+      if (musicAmp < 0.004) musicAmp = 0;
+    }
+
+    // [always, on a beat, on the first beat of a bar] -> how much right now.
+    function musicLevel(parts) {
+      return (parts[0] + parts[1] * musicSignal.beat + parts[2] * musicSignal.bar) * musicAmp;
+    }
+
+    function musicRgb() {
+      if (musicTintFor !== currentArenaId) {
+        const value = parseInt(getArena().accent.replace("#", ""), 16);
+        musicTint = `${(value >> 16) & 255},${(value >> 8) & 255},${value & 255}`;
+        musicTintFor = currentArenaId;
+      }
+      return musicTint;
+    }
+
+    // Under the ball and the paddles, inside the camera: the corners take the
+    // arena's colour on the beat, and a band of light swells down the centre line.
+    function drawMusicCourt() {
+      if (!musicAmp) return;
+      const W = canvas.width, H = canvas.height, rgb = musicRgb();
+      if (adaptiveQualityLevel > 0) {
+        const glow = ctx.createRadialGradient(W / 2, H / 2, H * 0.34, W / 2, H / 2, Math.max(W, H) * 0.72);
+        glow.addColorStop(0, `rgba(${rgb},0)`);
+        glow.addColorStop(1, `rgba(${rgb},${musicLevel(MUSIC_LOOK.corners)})`);
+        ctx.fillStyle = glow;
+        ctx.fillRect(-60, -60, W + 120, H + 120);
+      }
+      const half = Math.max(2, musicLevel(MUSIC_LOOK.centreWidth) * Math.max(0.6, Math.min(1.5, H / 620)));
+      const band = ctx.createLinearGradient(W / 2 - half, 0, W / 2 + half, 0);
+      band.addColorStop(0, `rgba(${rgb},0)`);
+      band.addColorStop(0.5, `rgba(${rgb},${musicLevel(MUSIC_LOOK.centre)})`);
+      band.addColorStop(1, `rgba(${rgb},0)`);
+      ctx.fillStyle = band;
+      ctx.fillRect(W / 2 - half, -60, half * 2, H + 120);
+    }
+
+    // The top and bottom walls. These are drawn on the screen itself, after the
+    // camera: it zooms in as Heat rises and would push them out of sight.
+    function drawMusicWalls() {
+      if (!musicAmp) return;
+      const W = canvas.width, H = canvas.height, rgb = musicRgb();
+      const depth = Math.max(2, musicLevel(MUSIC_LOOK.wallDepth) * Math.max(0.6, Math.min(1.5, H / 620)));
+      const alpha = musicLevel(MUSIC_LOOK.walls);
+      for (const edge of [0, H]) {
+        const inner = edge === 0 ? depth : H - depth;
+        const glow = ctx.createLinearGradient(0, edge, 0, inner);
+        glow.addColorStop(0, `rgba(${rgb},${alpha})`);
+        glow.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, Math.min(edge, inner), W, depth);
+      }
+    }
+
     function drawArenaBase(alpha = 0.18, showPaddles = true) {
       tickRallyState();
       ctx.save();
@@ -6435,6 +6566,10 @@ function injectGameById(gameId, options = {}) {
         ctx.stroke();
         ctx.setLineDash([]);
       }
+
+      // The court's pulse sits under everything that is in play. (Matrix paints
+      // over all of this later, and draws its own.)
+      if (currentArenaId !== "matrix") drawMusicCourt();
 
       // MEMORY LEAK and DEFRAG walls reach into the court, so they sit under the ball.
       if (arenaRules.id) drawCourtMapRules(heatRatio);
@@ -8785,6 +8920,7 @@ function injectGameById(gameId, options = {}) {
 
       // Equipped net, score displays and set bonuses, behind the ball
       drawCourtCosmetics(hr);
+      drawMusicCourt();
 
       // ── Ball + trail + powerup in Matrix world-space ──────────────────────
       // Skip during boss/pre-boss — those phases own ball rendering themselves
@@ -10393,8 +10529,10 @@ function injectGameById(gameId, options = {}) {
       help.style.display = !isMobileDevice && showGameplayHud ? "block" : "none";
       mobilePauseBtn.style.display = isMobileDevice && showGameplayHud ? "grid" : "none";
       showPaddlesThisFrame = !isMatrix;
+      updateMusicSignal();
       drawArenaBase(0.18, !isMatrix);  // skip paddles in base for Matrix (overlay redraws them)
       drawArenaOverlay();
+      drawMusicWalls();
       drawCourtMapEdges(getHeatRatio());
       if (!isMatrix) drawScreenSpacePaddles();
       drawGlitchWalls();
@@ -11587,7 +11725,16 @@ function injectGameById(gameId, options = {}) {
             <button type="button" data-battery-saver aria-pressed="${batterySaverEnabled}" style="min-width:132px;min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid ${batterySaverEnabled ? "rgba(143,245,177,.72)" : "rgba(255,255,255,.18)"};background:${batterySaverEnabled ? "rgba(143,245,177,.12)" : "rgba(255,255,255,.04)"};color:${batterySaverEnabled ? "#8ff5b1" : "rgba(225,240,255,.62)"};font:bold 10px monospace;letter-spacing:.06em;cursor:pointer;">BATTERY SAVER<br>${batterySaverEnabled ? "ON" : "OFF"}</button>
           </div>
           <div style="margin-top:9px;font:10px/1.55 monospace;color:rgba(225,240,255,.48);">Adaptive graphics lowers particles, rain, vortex detail, bloom, and corruption effects when frame rate drops. Battery Saver keeps the lowest visual-cost profile active.</div>
-        </div>`;
+        </div>
+        ${MusicSignal ? `<div style="margin-top:12px;padding:14px;border:1px solid rgba(255,88,217,.22);border-radius:14px;background:rgba(255,88,217,.035);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+            <div>
+              <div style="font:bold 12px monospace;letter-spacing:.09em;color:#ff9de3;">BEAT PULSE</div>
+              <div style="margin-top:4px;font:10px/1.5 monospace;color:rgba(225,240,255,.55);">The court's walls, corners and centre line pulse with the music, harder as Heat rises.${savingPower() ? ' <span style="color:#ffd166;">PAUSED WHILE SAVING POWER.</span>' : ""}</div>
+            </div>
+            <button type="button" data-beat-pulse aria-pressed="${beatPulseEnabled}" style="min-width:132px;min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid ${beatPulseEnabled ? "rgba(255,157,227,.72)" : "rgba(255,255,255,.18)"};background:${beatPulseEnabled ? "rgba(255,88,217,.12)" : "rgba(255,255,255,.04)"};color:${beatPulseEnabled ? "#ff9de3" : "rgba(225,240,255,.62)"};font:bold 10px monospace;letter-spacing:.06em;cursor:pointer;">BEAT PULSE<br>${beatPulseEnabled ? "ON" : "OFF"}</button>
+          </div>
+        </div>` : ""}`;
 
       body.querySelectorAll("[data-paddle-color]").forEach(button => {
         button.addEventListener("click", () => {
@@ -11601,6 +11748,14 @@ function injectGameById(gameId, options = {}) {
           batterySaverEnabled = !batterySaverEnabled;
           if (!batterySaverEnabled && isMobileDevice) adaptiveQualityLevel = 1;
           savePerformanceSettings();
+          buildAppearancePane();
+        });
+      }
+      const beatButton = body.querySelector("[data-beat-pulse]");
+      if (beatButton) {
+        beatButton.addEventListener("click", () => {
+          beatPulseEnabled = !beatPulseEnabled;
+          try { localStorage.setItem(BEAT_PULSE_STORAGE_KEY, JSON.stringify({ on: beatPulseEnabled })); } catch (error) {}
           buildAppearancePane();
         });
       }
@@ -13370,6 +13525,7 @@ function injectGameById(gameId, options = {}) {
     // the player last selected.
     function renderWaitingScreen() {
       updateMenuDemo();
+      updateMusicSignal();          // the menu's court doesn't pulse: this lets a match's pulse die away
       const savedArenaId = currentArenaId;
       currentArenaId = "classic";   // force classic for the menu background
       drawArenaBase(0.18, true);
