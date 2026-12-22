@@ -177,7 +177,10 @@ the second takes are in the Suno library too.
    ids are in `ARENA_REGISTRY`), for example
    `tilt: ["sounds/music/tilt_music1.mp3"],`. Listing more than one file makes
    a playlist: a track is picked per match and not repeated twice running.
-3. Run `node --test tests/*.mjs`. It fails if a listed file is missing.
+3. Run `node scripts/make-beats.mjs` (it needs `ffmpeg`), so the court can
+   pulse to the new track. See [music-reactive.md](music-reactive.md).
+4. Run `node --test tests/*.mjs`. It fails if a listed file is missing, or has
+   no beat data.
 
 Arena tracks are only fetched when a match starts on their arena, so adding
 them does not slow the game's first load.

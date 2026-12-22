@@ -23,6 +23,8 @@ const SCRIPTS = [
   "glitchcade-power.js",
   "glitchpong-daily.js",
   "glitchpong-native.js",
+  "glitchpong-beats.js",
+  "glitchpong-music.js",
   "glitchpong-site.js"
 ];
 
