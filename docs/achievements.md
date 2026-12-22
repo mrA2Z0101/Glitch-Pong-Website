@@ -6,6 +6,8 @@ Achievements progress only in matches that also earn XP. Custom Match and AI vs 
 
 They're stored in the browser (`glitchPong_achievements_v1`) and included in save export/import (Settings → Save Data).
 
+In the iPhone app they are also sent to Game Center, once it is set up: see [game-center.md](game-center.md). An achievement added here needs adding there too.
+
 ## Adding your own
 
 All achievements live in one list near the top of `glitchpong-site.js`: search for `const ACHIEVEMENTS = [`. Add a line like this:
