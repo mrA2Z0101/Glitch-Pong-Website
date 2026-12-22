@@ -28,6 +28,53 @@ nothing snaps on or off.
 On a phone the top wall sits behind the score bar and the bottom wall behind
 the Heat bar, so the centre line and the corners are what you mostly see there.
 
+## Each map's own accent
+
+From 50% Heat, each arena adds one thing of its own that hits on the beat. It
+comes in gradually and is all there at 80% (Critical Heat).
+
+| Arena | What hits on the beat |
+|---|---|
+| GLITCH ARENA | The data lanes flare, the cyan side and the magenta side taking turns |
+| MATRIX MAINFRAME | One code column in four flares, a different four each beat |
+| THE CONSTRUCT | The aperture fires a line of light down the floor, and the two monoliths light in turn |
+| BLACK-HOLE NEXUS | A pulse runs outwards through the rings around the hole |
+| PENALTY BOX | The mown stripes of the pitch light in turn. The floodlights lift on the first beat of the bar |
+| STACK OVERFLOW | A lit band steps up the stack, one slot a beat |
+| MEMORY LEAK | Every leaked block throbs together |
+| DEFRAG | The clusters light one colour at a time |
+| FREEFALL | The dust streaks stretch and brighten |
+| COOLANT LEAK | Each leaking joint lets a drop go on the beat. It lands on the next and leaves a ring |
+| ROOFTOP | Half the city's windows light each beat, and the lamp on the aerial blinks |
+| BEAT DROP | Two club beams swing to a new spot each beat |
+| BREAKPOINT CROSSOVER | Ten bricks in the backdrop light each beat, a different ten each time |
+| TILT | The insert lights flash, odd then even. The playfield rings lift on the first beat of the bar |
+| QUANTUM SHIFT | The wave field kicks, and a ring spreads from each portal |
+| LAST TRAIN | The platform lamps flare together, most on the first beat of the bar |
+| ECHO | The repeated centre lines light outwards, one after another |
+| KERNEL PANIC | One line of the log in four flares, and the flare steps down the screen |
+| ARCHIVE BUILD 0.1 | The prototype's net and seams brighten |
+| THE EYE'S LAIR | The veins pulse and the pupil widens |
+
+Three things to know:
+
+- **An accent is always in the backdrop.** It is never on something the ball
+  can touch or that tells you a rule. So ROOFTOP's lightning is left alone
+  (lightning there means the wind is turning), TILT's bumpers are left alone (a
+  lit bumper has just kicked), LAST TRAIN's signals are left alone (they flash
+  in turn to warn of a train, which is why the lamps flare together), and
+  QUANTUM SHIFT's rings start clear of the rim the ball goes in by.
+- **THE EYE'S LAIR joins sooner.** The Eye arrives at 70% Heat there, not 100%,
+  so the accent joins at 35% and is all there at 56%.
+- **ARCHIVE BUILD 0.1 hands over.** The prototype has faded out by 75% Heat. Its
+  own accent shows from 50% to 75%, and after that the Glitch Arena underneath
+  carries the beat with its lanes.
+
+In KERNEL PANIC the log is under the dark like everything else. A flared line
+shows faintly through, and nothing else gets any lighter.
+
+Everything in the next section applies to the accents as well.
+
 ## When it holds back
 
 | Situation | Pulse |
@@ -106,6 +153,22 @@ it respects battery saver, the player's switch and reduced motion for free.
 `musicLevel([always, onBeat, onBar])` does that sum, and `musicRgb()` gives the
 arena's accent colour.
 
+`mapAccent` is what an arena's own accent draws with. It is all zeros below
+50% Heat and whenever the pulse is held back, so a backdrop can add it straight
+into what it already draws:
+
+| Field | Meaning |
+|---|---|
+| `on` | 0 to 1: how far the accent has joined in. Use it for anything that has to stay visible between beats, like a ring spreading out |
+| `beat`, `bar` | The signal's `beat` and `bar`, times `on` |
+| `count` | Which beat the pulse is for, 0 to 239. It moves on while the light is down, so anything that takes turns never flickers on the wrong one |
+| `phase` | 0 to 1: how far from the last beat to the next |
+
+Rules for an accent: put it in the arena's backdrop function, never on
+anything in play; don't call `Math.random` for it (the game's dice are seeded,
+and an extra roll would change the match); and comment it "The arena's accent
+(from 50% Heat)". `tests/music.test.mjs` checks all three.
+
 The shared layer is two functions: `drawMusicCourt()` (centre line and corners,
 drawn under the ball) and `drawMusicWalls()` (drawn on the screen itself,
 because the camera zooms in as Heat rises and would push the walls out of view).
@@ -115,6 +178,8 @@ because the camera zooms in as Heat rises and would push the walls out of view).
 | What | Where |
 |---|---|
 | How strong each part is, and how Heat and energy scale it | `MUSIC_LOOK` in `glitchpong-site.js` |
+| The Heat at which the accents join, and at which they are all there | `accentFrom` and `accentFull` in `MUSIC_LOOK` |
+| How strong one arena's accent is | The numbers next to `mapAccent` in that arena's backdrop function |
 | The shape of the pulse, the stand-in clock's range, how closely the song's position is followed | `TUNING` in `glitchpong-music.js` |
 | The tempo range, how firmly beats hold to the tempo, what counts as "no beat" | The constants at the top of `scripts/beat-analysis.mjs` (run `make-beats` again after changing them) |
 
@@ -151,6 +216,18 @@ because the camera zooms in as Heat rises and would push the walls out of view).
   were also looked at desktop-sized. With a real audio element in Chromium, the
   song's position advanced at real time and the pulse followed it.
 
+- **The accents, in a browser**, phone-sized and desktop-sized, all twenty
+  arenas. Each arena played the same seeded match twice, once with accents and
+  once with them held off. The ball, paddles, score, Heat and every map rule
+  were identical frame for frame (299 to 383 frames a match) on all twenty, at both sizes.
+  Below the Heat where the accent joins, the picture was identical pixel for
+  pixel. At Critical Heat it differed, and every arena's accent was looked at
+  on a contact sheet. No page errors. On one arena the accent was checked to be
+  absent at 35% Heat, part way in at 65% and all there at 84%, and to step
+  aside for battery saver, the BEAT PULSE switch, screen effects at 0% and 50%,
+  reduced motion and pause. It followed the stand-in clock with music off and
+  BEAT DROP's own clock there.
+
 ## Not tested
 
 - **By ear.** Nobody has listened to a track while watching the court. The
@@ -175,5 +252,13 @@ because the camera zooms in as Heat rises and would push the walls out of view).
 - **Safari and a real iPhone.** The browser checks ran in Chromium.
 - **Bluetooth headphones.** They delay sound by 0.1 to 0.3 seconds and the game
   can't measure that, so the pulse will run ahead of what you hear.
-- **Whether the strengths look right.** `MUSIC_LOOK` is a first guess from
-  screenshots.
+- **Whether the strengths look right.** `MUSIC_LOOK` and each accent's numbers
+  are a first guess from still pictures. Nobody has watched an accent move.
+  The quietest on a phone are COOLANT LEAK, ROOFTOP, TILT and KERNEL PANIC
+  (each changes about 1% of the screen or less on a beat); the loudest are
+  PENALTY BOX and LAST TRAIN (most of the screen, but only by a few percent
+  of brightness).
+- **The accents on real audio.** The browser checks for them used a stand-in
+  for the audio element that reports the song's position. Following a real
+  audio element was checked for the shared layer only; the accents read the
+  same signal.

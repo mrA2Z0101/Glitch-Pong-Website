@@ -6330,8 +6330,11 @@ function injectGameById(gameId, options = {}) {
         const x = ((lane + 1) / 11) * canvas.width;
         const travel = ((t * (90 + lane * 7)) + lane * 57) % (canvas.height + 120) - 60;
         const color = lane < 5 ? '103,239,255' : '255,79,216';
-        ctx.fillStyle = `rgba(${color},0.12)`;
-        ctx.fillRect(x - 1, 0, 2, canvas.height);
+        // The arena's accent (from 50% Heat): the data lanes flare on the beat,
+        // the cyan side and the magenta side taking turns.
+        const flare = (mapAccent.count + (lane < 5 ? 0 : 1)) % 2 === 0 ? mapAccent.beat : mapAccent.bar * 0.5;
+        ctx.fillStyle = `rgba(${color},${0.12 + flare * 0.34})`;
+        ctx.fillRect(x - 1 - flare, 0, 2 + flare * 2, canvas.height);
         ctx.fillStyle = `rgba(${color},0.58)`;
         ctx.shadowColor = `rgba(${color},0.4)`;
         ctx.shadowBlur = 12;
@@ -6397,8 +6400,10 @@ function injectGameById(gameId, options = {}) {
     // THE MAPS MOVE WITH THE MUSIC (docs/music-reactive.md)
     // One signal for every map: the beat of the song that is playing, how much
     // is going on in it, and Heat. The music decides when the court pulses and
-    // Heat decides how hard. Looks only: nothing here may move the ball, because
-    // online each player hears a different track.
+    // Heat decides how hard: a faint breath at no Heat, each map's own accent
+    // from 50%, and the whole court on every beat at Critical Heat. Looks only:
+    // nothing here may move the ball, because online each player hears a
+    // different track.
     // ═══════════════════════════════════════════════════════════════════════
     const MUSIC_LOOK = {
       rest: 0.35,           // share of full strength at no Heat; Critical Heat is full
@@ -6406,6 +6411,8 @@ function injectGameById(gameId, options = {}) {
       standIn: 0.6,         // ...and on the stand-in clock, when no song is being followed
       calm: 0.3,            // ...and for someone who asked their device for less motion
       ease: 0.12,           // how fast the strength moves towards where it should be
+      accentFrom: 0.5,      // the Heat at which each map's own accent joins in
+      accentFull: 0.8,      // ...and at which it is all there (Critical Heat)
       corners: [0.02, 0.12, 0.08],   // corner glow: always on, added by a beat, added by a bar
       centre: [0.04, 0.30, 0.12],    // centre band
       walls: [0.05, 0.32, 0.14],     // top and bottom walls
@@ -6418,6 +6425,20 @@ function injectGameById(gameId, options = {}) {
     const musicFollow = { time: null, file: null };
     const musicFree = { phase: 0 };
     let musicTint = "113,239,255", musicTintFor = null;
+
+    // What each map's own accent draws with. Every arena has one thing in its
+    // backdrop that hits on the beat (the list is in docs/music-reactive.md), and
+    // this is all it may read. It is all zeros under 50% Heat, so a backdrop can
+    // add these in without asking whether the accent is on.
+    //   on     how far the accent has joined in, 0 to 1
+    //   beat   `on` on the beat, easing to 0 before the next
+    //   bar    the same, on the first beat of a bar only
+    //   count  which beat the pulse is for, 0 to 239, for anything that takes turns
+    //   phase  how far through the beat we are, 0 to 1, for anything that travels
+    // An accent goes in the backdrop, never on something the ball can touch or
+    // that tells the player a rule: ROOFTOP's lightning, a lit bumper on TILT
+    // and LAST TRAIN's signals all mean something.
+    const mapAccent = { on: 0, beat: 0, bar: 0, count: 0, phase: 0 };
 
     // Once a frame, before anything is drawn.
     function updateMusicSignal() {
@@ -6440,15 +6461,26 @@ function injectGameById(gameId, options = {}) {
         musicSignal = MusicSignal.free(musicFree, hr, dt);
       }
 
-      let want = 0;
+      // Everything that holds the pulse back, apart from Heat.
+      let allowed = 0;
       if (beatPulseEnabled && !savingPower() && modeSelected && currentScreen === "game" && !isPaused && !gameOver && !progScreen) {
-        want = Math.min(1, rules.fx) * (calmFlashes ? MUSIC_LOOK.calm : 1)
-          * (MUSIC_LOOK.rest + (1 - MUSIC_LOOK.rest) * hr)
+        allowed = Math.min(1, rules.fx) * (calmFlashes ? MUSIC_LOOK.calm : 1)
           * (MUSIC_LOOK.quiet + (1 - MUSIC_LOOK.quiet) * musicSignal.energy)
           * (musicSignal.live ? 1 : MUSIC_LOOK.standIn);
       }
-      musicAmp += (want - musicAmp) * MUSIC_LOOK.ease;
+      musicAmp += (allowed * (MUSIC_LOOK.rest + (1 - MUSIC_LOOK.rest) * hr) - musicAmp) * MUSIC_LOOK.ease;
       if (musicAmp < 0.004) musicAmp = 0;
+
+      // Each map's own accent joins in at 50% Heat. In THE EYE'S LAIR the Eye
+      // comes at 70%, not 100%, so the accent is counted towards that and joins
+      // at 35%: otherwise the Eye would arrive before the accent had.
+      const sooner = eyeArrivesAt() / HEAT_MAX;
+      mapAccent.on += (allowed * MusicSignal.joined(hr, MUSIC_LOOK.accentFrom * sooner, MUSIC_LOOK.accentFull * sooner) - mapAccent.on) * MUSIC_LOOK.ease;
+      if (mapAccent.on < 0.004) mapAccent.on = 0;
+      mapAccent.beat = musicSignal.beat * mapAccent.on;
+      mapAccent.bar = musicSignal.bar * mapAccent.on;
+      mapAccent.count = ((MusicSignal.pulsed(musicSignal) % 240) + 240) % 240;
+      mapAccent.phase = musicSignal.phase;
     }
 
     // [always, on a beat, on the first beat of a bar] -> how much right now.
@@ -8256,11 +8288,15 @@ function injectGameById(gameId, options = {}) {
       for (let i = 0; i < ringCount; i++) {
         const r = coreR * (2.1 + i * 1.55);
         if (r > maxR * 0.98) break;
-        const alpha = (0.12 + hr * 0.08) * (1 - i / 14);
+        // The arena's accent (from 50% Heat): on the beat a pulse runs out
+        // through the rings from the core, reaching the last one as the next
+        // beat lands. (The core itself stays as it is: its size shows the pull.)
+        const wave = Math.max(0, 1 - Math.abs(mapAccent.phase * (ringCount + 1) - i) / 1.6) * (1 - mapAccent.phase * 0.6) * mapAccent.on;
+        const alpha = (0.12 + hr * 0.08) * (1 - i / 14) + wave * 0.5;
         ctx.beginPath();
         ctx.ellipse(0, 0, r, r * (0.76 + Math.sin(f * 0.018 + i) * 0.035), i * 0.23, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(177,0,211,${alpha})`;
-        ctx.lineWidth = 0.9 + hr * 0.9;
+        ctx.strokeStyle = `rgba(${Math.round(177 + wave * 60)},${Math.round(wave * 130)},${Math.round(211 + wave * 44)},${alpha})`;
+        ctx.lineWidth = 0.9 + hr * 0.9 + wave * 2.2;
         ctx.shadowColor = "rgba(177,0,211,0.42)";
         ctx.shadowBlur = i < 2 ? 7 + hr * 8 : 0;
         ctx.stroke();
@@ -8498,6 +8534,13 @@ function injectGameById(gameId, options = {}) {
       });
       ctx.fillStyle = "rgba(220,255,255,0.68)";
       ctx.fillRect(-2, -2, 4, 4);
+      // The arena's accent (from 50% Heat) starts here: the aperture's core
+      // flares on the beat. The rest of it is the monoliths and the floor, below.
+      if (mapAccent.on) {
+        const core = 2 + mapAccent.beat * 5;
+        ctx.fillStyle = `rgba(235,255,255,${0.68 + mapAccent.beat * 0.3})`;
+        ctx.fillRect(-core, -core, core * 2, core * 2);
+      }
       ctx.restore();
 
       ctx.save();
@@ -8512,7 +8555,7 @@ function injectGameById(gameId, options = {}) {
         ctx.beginPath();
         ctx.moveTo(x - 18, bottom); ctx.lineTo(x - 11, top + 20); ctx.lineTo(x, top);
         ctx.lineTo(x + 11, top + 20); ctx.lineTo(x + 18, bottom); ctx.closePath(); ctx.stroke();
-        ctx.fillStyle = `rgba(${color},0.12)`;
+        ctx.fillStyle = `rgba(${color},${0.12 + ((mapAccent.count + (side > 0 ? 1 : 0)) % 2 === 0 ? mapAccent.beat : 0) * 0.36})`;
         ctx.fill();
         ctx.fillStyle = "rgba(240,255,255,0.72)";
         ctx.fillRect(x - 1, top + 28 + (f * 0.6) % 48, 2, 14);
@@ -8579,6 +8622,15 @@ function injectGameById(gameId, options = {}) {
         const y = horizon + (H - horizon) * t * t;
         const pulse = 0.14 + Math.abs(Math.sin(f * 0.026 + row * 0.7)) * 0.08 + hr * 0.065;
         ctx.strokeStyle = `rgba(77,235,255,${pulse})`;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+      }
+      // The arena's accent (from 50% Heat): on the beat the aperture fires a
+      // line of light down the floor towards you, and the two monoliths light
+      // in turn. (The aperture itself is under the score bar on a phone.)
+      if (mapAccent.on) {
+        const y = horizon + (H - horizon) * mapAccent.phase * mapAccent.phase;
+        ctx.strokeStyle = `rgba(190,248,255,${Math.pow(1 - mapAccent.phase, 1.5) * mapAccent.on * 0.7})`;
+        ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
       }
       // The construct occasionally loses tiny grid fragments; secondary colours
@@ -9034,7 +9086,14 @@ function injectGameById(gameId, options = {}) {
           col.tick = 0;
           col.chars[Math.floor(Math.random() * col.chars.length)] = randMxChar();
         }
-        const baseOp = col.op * (1 + hr * 1.0);
+        // The arena's accent (from 50% Heat): on the beat one column of code in
+        // four flares, a different four each time.
+        const flare = (Math.floor(columnIndex / rainStride) + mapAccent.count) % 4 === 0 ? mapAccent.beat : 0;
+        const baseOp = col.op * (1 + hr * 1.0) * (1 + flare * 2.2);
+        if (flare) {
+          ctx.fillStyle = `rgba(${MG},${flare * 0.11})`;
+          ctx.fillRect(col.x - 6, col.y - col.len * charH, 12, col.len * charH);
+        }
         for (let j = 0; j < col.len; j += charStride) {
           const cy = col.y - j * charH;
           if (cy < -charH || cy > H + charH) continue;
@@ -9225,12 +9284,18 @@ function injectGameById(gameId, options = {}) {
       courtMapFill("#04140d", "#020b07");
 
       const stripes = 10, stripeW = W / stripes;
-      ctx.fillStyle = "rgba(70,170,100,0.05)";
-      for (let i = 0; i < stripes; i += 2) ctx.fillRect(i * stripeW, -60, stripeW, H + 120);
+      // The arena's accent (from 50% Heat): the mown stripes of the pitch light in
+      // turn on the beat, and the floodlights flare on the first beat of a bar.
+      for (let i = 0; i < stripes; i++) {
+        const lit = i % 2 === mapAccent.count % 2 ? mapAccent.beat * 0.12 : 0;
+        if (i % 2 && !lit) continue;
+        ctx.fillStyle = `rgba(70,170,100,${(i % 2 ? 0 : 0.05) + lit})`;
+        ctx.fillRect(i * stripeW, -60, stripeW, H + 120);
+      }
 
       [[0, 0], [W, 0]].forEach(([x, y]) => {
         const lamp = ctx.createRadialGradient(x, y, 10, x, y, W * 0.5);
-        lamp.addColorStop(0, `rgba(255,236,160,${0.10 + hr * 0.05})`);
+        lamp.addColorStop(0, `rgba(255,236,160,${0.10 + hr * 0.05 + mapAccent.bar * 0.12})`);
         lamp.addColorStop(1, "rgba(255,236,160,0)");
         ctx.fillStyle = lamp;
         ctx.fillRect(-60, -60, W + 120, H + 120);
@@ -9336,6 +9401,15 @@ function injectGameById(gameId, options = {}) {
           ctx.fillText(address, W * 0.73, y + rowH / 2);
         }
       }
+      // The arena's accent (from 50% Heat): a frame is pushed on every beat. A
+      // lit band steps up the stack, one slot a beat.
+      if (mapAccent.on) {
+        const slots = 6, slotH = H / slots, slotY = H - (mapAccent.count % slots + 1) * slotH;
+        ctx.fillStyle = `rgba(255,157,60,${mapAccent.beat * 0.13})`;
+        ctx.fillRect(-60, slotY, W + 120, slotH);
+        ctx.fillStyle = `rgba(255,206,140,${mapAccent.beat * 0.55})`;
+        ctx.fillRect(-60, slotY, W + 120, 2);
+      }
       ctx.fillStyle = "rgba(255,157,60,0.035)";
       for (let i = 1; i < 8; i++) ctx.fillRect(W * i / 8, -60, 1, H + 120);
     }
@@ -9403,7 +9477,9 @@ function injectGameById(gameId, options = {}) {
       const cols = Math.ceil(W / cell), rows = Math.ceil(H / cell);
       for (let i = 0; i < blocks; i++) {
         const x = Math.floor(courtMapNoise(i) * cols) * cell, y = Math.floor(courtMapNoise(i + 400) * rows) * cell;
-        const alpha = 0.05 + 0.07 * (0.5 + 0.5 * Math.sin(t * 1.3 + i * 1.7));
+        // The arena's accent (from 50% Heat): every block nobody freed throbs on
+        // the beat, all together.
+        const alpha = 0.05 + 0.07 * (0.5 + 0.5 * Math.sin(t * 1.3 + i * 1.7)) + mapAccent.beat * 0.17 + mapAccent.bar * 0.08;
         ctx.fillStyle = i % 5 === 0 ? `rgba(180,130,255,${alpha})` : `rgba(255,107,107,${alpha})`;
         ctx.fillRect(x + 2, y + 2, cell - 3, cell - 3);
       }
@@ -9468,7 +9544,10 @@ function injectGameById(gameId, options = {}) {
       const head = Math.floor(t * (5 + hr * 8)) % clusters;
       for (let i = 0; i < clusters; i++) {
         const x = Math.floor(courtMapNoise(i + 90) * cols) * 22, y = Math.floor(courtMapNoise(i + 700) * rows) * 22;
-        ctx.fillStyle = `rgba(${i === head ? DEFRAG_COLORS[3] : DEFRAG_COLORS[i % 3]},${i === head ? 0.5 : 0.11})`;
+        // The arena's accent (from 50% Heat): the loose clusters light one colour
+        // at a time, a colour a beat.
+        const lit = i % 3 === mapAccent.count % 3 ? mapAccent.beat * 0.36 : 0;
+        ctx.fillStyle = `rgba(${i === head ? DEFRAG_COLORS[3] : DEFRAG_COLORS[i % 3]},${i === head ? 0.5 : 0.11 + lit})`;
         ctx.fillRect(x + 2, y + 2, 18, 18);
       }
       ctx.font = "10px monospace";
@@ -9556,10 +9635,12 @@ function injectGameById(gameId, options = {}) {
       freefallDrift += dir * (2.4 + hr * 2.6);
       const motes = savingPower() ? 22 : 48;
       for (let i = 0; i < motes; i++) {
-        const depth = 0.45 + courtMapNoise(i + 30) * 0.9, len = 10 + depth * 16;
+        // The arena's accent (from 50% Heat): the dust streaks stretch and
+        // brighten on the beat. They still fall the way gravity points.
+        const depth = 0.45 + courtMapNoise(i + 30) * 0.9, len = (10 + depth * 16) * (1 + mapAccent.beat * 1.3);
         const x = courtMapNoise(i) * W;
         const y = (((courtMapNoise(i + 200) * (H + 80) + freefallDrift * depth) % (H + 80)) + H + 80) % (H + 80) - 40;
-        ctx.fillStyle = `rgba(201,167,255,${0.07 + depth * 0.1})`;
+        ctx.fillStyle = `rgba(201,167,255,${0.07 + depth * 0.1 + mapAccent.beat * 0.24})`;
         ctx.fillRect(x, y - (dir > 0 ? len : 0), 1.5, len);
       }
     }
@@ -9643,6 +9724,16 @@ function injectGameById(gameId, options = {}) {
             const fall = ((t * (0.55 + courtMapNoise(i) * 0.4) + courtMapNoise(i + 9)) % 1);
             ctx.fillStyle = `rgba(168,236,255,${0.5 * (1 - fall)})`;
             ctx.fillRect(x - 1.5, y + 16 + fall * H * 0.22, 3, 9);
+            // The arena's accent (from 50% Heat): every leaking joint lets a drop
+            // go on the beat. It lands on the next one and leaves a ring.
+            if (mapAccent.on) {
+              const drop = H * 0.22, landY = y + 16 + drop;
+              ctx.fillStyle = `rgba(206,246,255,${0.8 * mapAccent.on})`;
+              ctx.fillRect(x - 2.5, y + 16 + mapAccent.phase * mapAccent.phase * drop - 16, 5, 16);
+              ctx.strokeStyle = `rgba(190,240,255,${Math.pow(1 - mapAccent.phase, 1.5) * mapAccent.on * 0.85})`;
+              ctx.lineWidth = 2;
+              ctx.beginPath(); ctx.ellipse(x, landY, 8 + mapAccent.phase * 56, 3 + mapAccent.phase * 15, 0, 0, Math.PI * 2); ctx.stroke();
+            }
           }
         }
       });
@@ -9725,8 +9816,12 @@ function injectGameById(gameId, options = {}) {
           ctx.fillRect(x, H - h, w, h + 60);
           for (let k = 0; k < 7; k++) {
             if (courtMapNoise(seed + i * 9 + k) > 0.55) continue;
-            ctx.fillStyle = `rgba(255,214,140,${lit * (0.5 + courtMapNoise(seed + i + k * 3) * 0.5)})`;
-            ctx.fillRect(x + 6 + courtMapNoise(seed + i * 5 + k) * (w - 14), H - h + 8 + courtMapNoise(seed + i * 7 + k) * (h - 16), 3, 4);
+            // The arena's accent (from 50% Heat): the city's windows light in
+            // time, half of them on each beat, and the aerial's lamp blinks with
+            // them. (Not lightning: here a strike turns the wind round.)
+            const glow = (i + k + mapAccent.count) % 2 === 0 ? mapAccent.beat : 0;
+            ctx.fillStyle = `rgba(255,214,140,${lit * (0.5 + courtMapNoise(seed + i + k * 3) * 0.5) + glow * 0.8})`;
+            ctx.fillRect(x + 6 + courtMapNoise(seed + i * 5 + k) * (w - 14), H - h + 8 + courtMapNoise(seed + i * 7 + k) * (h - 16), 3 + glow * 3, 4 + glow * 3);
           }
           x += w + 3;
           i++;
@@ -9738,8 +9833,8 @@ function injectGameById(gameId, options = {}) {
       ctx.fillStyle = "#070b14";
       ctx.fillRect(mastX, H * 0.34, 3, H * 0.66);
       ctx.fillRect(mastX - 12, H * 0.42, 27, 2);
-      ctx.fillStyle = `rgba(255,70,70,${0.25 + 0.6 * (Math.sin(t * 2.2) > 0.4 ? 1 : 0)})`;
-      ctx.beginPath(); ctx.arc(mastX + 1.5, H * 0.34, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = `rgba(255,70,70,${0.25 + 0.6 * (Math.sin(t * 2.2) > 0.4 ? 1 : 0) * (1 - mapAccent.on) + 0.7 * mapAccent.beat})`;
+      ctx.beginPath(); ctx.arc(mastX + 1.5, H * 0.34, 3 + mapAccent.beat * 1.5, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = "rgba(170,184,214,0.06)";
       for (let i = 0; i < 5; i++) ctx.fillRect(courtMapNoise(i + 3) * W * 0.8, H * (0.2 + courtMapNoise(i + 13) * 0.6), W * 0.2, 1);
     }
@@ -9829,6 +9924,19 @@ function injectGameById(gameId, options = {}) {
           ctx.fillStyle = `rgba(${tints[(c + r * 2 + beat) % 3]},${on ? 0.04 + pulse * 0.12 : 0.018})`;
           ctx.fillRect(c * tw + 2, r * th + 2, tw - 4, th - 4);
         }
+      }
+
+      // The arena's accent (from 50% Heat): the club lights come on. Two beams
+      // from the top corners swing to a new spot on the floor on every beat.
+      if (mapAccent.on) {
+        [[0, "255,79,216"], [W, "103,239,255"]].forEach(([x, tint], side) => {
+          const aim = W * (0.22 + 0.56 * courtMapNoise(mapAccent.count * 7 + side * 31)), half = W * 0.07;
+          const beam = ctx.createLinearGradient(x, 0, aim, H);
+          beam.addColorStop(0, `rgba(${tint},${0.05 * mapAccent.on + 0.17 * mapAccent.beat})`);
+          beam.addColorStop(1, `rgba(${tint},0)`);
+          ctx.fillStyle = beam;
+          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(aim - half, H); ctx.lineTo(aim + half, H); ctx.closePath(); ctx.fill();
+        });
       }
 
       // Level meters along the top and bottom edges.
@@ -9922,6 +10030,19 @@ function injectGameById(gameId, options = {}) {
         ctx.fillStyle = `rgba(${brickTint(i)},${0.02 + glow * (0.05 + hr * 0.05)})`;
         ctx.fillRect(col * bw + (row % 2 ? bw / 2 : 0) + 2, row * bh + 2, bw - 4, bh - 4);
       }
+      // The arena's accent (from 50% Heat): a fresh handful of the wall behind
+      // lights on every beat, in the brick colours. Never next to the centre
+      // line, where the real bricks are.
+      if (mapAccent.on) {
+        const rows = Math.ceil(H / bh), cols = Math.ceil(W / bw);
+        for (let i = 0; i < 10; i++) {
+          const row = Math.floor(courtMapNoise(i * 3 + mapAccent.count * 13 + 860) * rows), col = Math.floor(courtMapNoise(i * 5 + mapAccent.count * 7 + 890) * cols);
+          const x = col * bw + (row % 2 ? bw / 2 : 0);
+          if (Math.abs(x + bw / 2 - W / 2) < bw * 1.2) continue;
+          ctx.fillStyle = `rgba(${brickTint(i + mapAccent.count)},${mapAccent.beat * 0.26})`;
+          ctx.fillRect(x + 2, row * bh + 2, bw - 4, bh - 4);
+        }
+      }
     }
 
     function drawBricks(hr) {
@@ -9965,7 +10086,7 @@ function injectGameById(gameId, options = {}) {
       // Playfield art: rings, lane guides and a chase of insert lights.
       ctx.lineWidth = 2;
       [0.18, 0.31, 0.44].forEach((share, k) => {
-        ctx.strokeStyle = `rgba(255,90,90,${0.07 - k * 0.015})`;
+        ctx.strokeStyle = `rgba(255,90,90,${0.07 - k * 0.015 + mapAccent.bar * 0.14})`;
         ctx.beginPath(); ctx.arc(W / 2, H / 2, H * share, 0, Math.PI * 2); ctx.stroke();
       });
       ctx.strokeStyle = "rgba(242,244,255,0.05)";
@@ -9979,9 +10100,13 @@ function injectGameById(gameId, options = {}) {
       for (let i = 0; i < inserts; i++) {
         const angle = (i / inserts) * Math.PI * 2, rx = W * 0.36, ry = H * 0.4;
         const on = i === chase || i === (chase + inserts / 2) % inserts;
-        ctx.fillStyle = on ? "rgba(255,236,200,0.55)" : `rgba(255,90,90,${0.10 + hr * 0.06})`;
+        // The arena's accent (from 50% Heat): the insert lights flash on the beat,
+        // odd ones then even ones, and the playfield's rings light on the bar.
+        // (Not the bumpers: whether a bumper is lit is a rule.)
+        const flash = (i + mapAccent.count) % 2 === 0 ? mapAccent.beat : 0;
+        ctx.fillStyle = on ? "rgba(255,236,200,0.55)" : `rgba(255,${Math.round(90 + flash * 130)},${Math.round(90 + flash * 90)},${0.10 + hr * 0.06 + flash * 0.55})`;
         ctx.beginPath();
-        ctx.arc(W / 2 + Math.cos(angle) * rx, H / 2 + Math.sin(angle) * ry, on ? 5 : 3.5, 0, Math.PI * 2);
+        ctx.arc(W / 2 + Math.cos(angle) * rx, H / 2 + Math.sin(angle) * ry, on ? 5 : 3.5 + flash * 1.8, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -10029,11 +10154,11 @@ function injectGameById(gameId, options = {}) {
       ctx.lineWidth = 1;
       for (let k = 0; k < lines; k++) {
         const y0 = H * (k + 0.5) / lines;
-        ctx.strokeStyle = `rgba(46,230,197,${0.05 + 0.03 * Math.sin(t + k)})`;
+        ctx.strokeStyle = `rgba(46,230,197,${0.05 + 0.03 * Math.sin(t + k) + mapAccent.beat * 0.08})`;
         ctx.beginPath();
         for (let i = 0; i <= steps; i++) {
           const x = W * i / steps;
-          const y = y0 + Math.sin(x * 0.012 + t * 1.1 + k * 0.7) * (8 + hr * 8) + Math.sin(x * 0.027 - t * 0.8 + k) * 5;
+          const y = y0 + Math.sin(x * 0.012 + t * 1.1 + k * 0.7) * (8 + hr * 8 + mapAccent.beat * 7) + Math.sin(x * 0.027 - t * 0.8 + k) * 5;
           i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
         }
         ctx.stroke();
@@ -10043,6 +10168,18 @@ function injectGameById(gameId, options = {}) {
       for (let i = 0; i < dots; i++) {
         const blink = Math.sin(t * (1 + courtMapNoise(i) * 2) + i) > 0.2;
         if (blink) ctx.fillRect(courtMapNoise(i + 900) * W, courtMapNoise(i + 940) * H, 2, 2);
+      }
+      // The arena's accent (from 50% Heat): on the beat the wave field kicks
+      // (above), and a ring spreads out through it from each portal. The ring
+      // starts clear of the portal's rim, which is where the ball goes in.
+      if (mapAccent.on && arenaRules.id === "portal" && !bossModeActive && !preBossActive) {
+        const c = courtNow();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = `rgba(120,255,232,${Math.pow(1 - mapAccent.phase, 2) * mapAccent.on * 0.55})`;
+        for (let i = 0; i < 2; i++) {
+          const p = ArenaRules.portalAt(arenaRules, c, i);
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (1.25 + mapAccent.phase * 2.4), 0, Math.PI * 2); ctx.stroke();
+        }
       }
     }
 
@@ -10111,8 +10248,12 @@ function injectGameById(gameId, options = {}) {
       }
       // Platform lamps.
       [0.2, 0.8].forEach((share) => {
-        const lamp = ctx.createRadialGradient(W * share, 0, 8, W * share, 0, H * 0.7);
-        lamp.addColorStop(0, `rgba(255,220,160,${0.07 + hr * 0.03})`);
+        // The arena's accent (from 50% Heat): the platform lamps flare on the
+        // beat, both together, and their light reaches further down the
+        // platform. (The signals by the track flash in turn, and that means a
+        // train is coming.)
+        const lamp = ctx.createRadialGradient(W * share, 0, 8, W * share, 0, H * (0.7 + mapAccent.beat * 0.18 + mapAccent.bar * 0.12));
+        lamp.addColorStop(0, `rgba(255,220,160,${0.07 + hr * 0.03 + mapAccent.beat * 0.13 + mapAccent.bar * 0.12})`);
         lamp.addColorStop(1, "rgba(255,220,160,0)");
         ctx.fillStyle = lamp;
         ctx.fillRect(-60, -60, W + 120, H + 120);
@@ -10210,8 +10351,12 @@ function injectGameById(gameId, options = {}) {
       // The centre line, repeated outwards and fading: the look of an echo.
       for (let k = 1; k <= 5; k++) {
         const off = k * W * 0.075 + Math.sin(t * 0.6 + k) * 6;
-        ctx.strokeStyle = `rgba(183,155,255,${0.10 / k})`;
-        ctx.lineWidth = 1.5;
+        // The arena's accent (from 50% Heat): the beat echoes. The repeated
+        // lines light one after another, outwards from the centre.
+        const since = mapAccent.phase - (k - 1) * 0.14;
+        const ring = Math.pow(1 - (since < 0 ? since + 1 : since), 3) * mapAccent.on;
+        ctx.strokeStyle = `rgba(183,155,255,${0.10 / k + ring * 0.55 / Math.sqrt(k)})`;
+        ctx.lineWidth = 1.5 + ring * 1.5;
         ctx.setLineDash([12, 12]);
         ctx.beginPath();
         ctx.moveTo(W / 2 - off, 0); ctx.lineTo(W / 2 - off, H);
@@ -10287,7 +10432,12 @@ function injectGameById(gameId, options = {}) {
       const rows = savingPower() ? 14 : Math.ceil(H / 20);
       for (let i = 0; i < rows; i++) {
         const line = PANIC_LOG[i % PANIC_LOG.length];
-        ctx.fillStyle = i % PANIC_LOG.length === 0 || /end Kernel/.test(line) ? "rgba(255,110,110,0.34)" : "rgba(230,214,214,0.20)";
+        // The arena's accent (from 50% Heat): one line of the log in four flares
+        // on the beat, and the flare steps down the screen. It is under the dark
+        // like the rest of the log: a flared line shows faintly through, and it
+        // lights nothing else (power-ups and walls stay as dark as they were).
+        const flare = (i + 240 - mapAccent.count) % 4 === 0 ? mapAccent.beat : 0;
+        ctx.fillStyle = i % PANIC_LOG.length === 0 || /end Kernel/.test(line) ? `rgba(255,110,110,${0.34 + flare * 0.5})` : `rgba(230,214,214,${0.20 + flare * 0.55})`;
         ctx.fillText(`[ ${(4.2 + i * 0.013).toFixed(6)}] ${line}`, 30 + (i % 3) * 14, 14 + i * (H / rows));
         ctx.fillText(line, W * 0.56, 14 + ((i + 5) % rows) * (H / rows));
       }
@@ -10378,7 +10528,9 @@ function injectGameById(gameId, options = {}) {
       ctx.fillRect(0, 0, W, H);
       const amber = (alpha) => `rgba(${AMBER},${alpha})`;
       // net and score, the way the first build had them
-      ctx.fillStyle = amber(0.55);
+      // The arena's accent (from 50% Heat): the prototype's net brightens on the
+      // beat, and so do the seams where the old build meets the new (below).
+      ctx.fillStyle = amber(0.55 + mapAccent.beat * 0.45);
       for (let y = 6; y < H; y += 26) ctx.fillRect(W / 2 - 4, y, 8, 13);
       const size = Math.min(64, H * 0.12);
       ctx.fillStyle = amber(0.7);
@@ -10424,10 +10576,11 @@ function injectGameById(gameId, options = {}) {
 
       // a bright seam wherever old meets new
       if (bleed > 0) {
-        ctx.fillStyle = `rgba(${AMBER},0.5)`;
+        const seam = 1 + Math.round(mapAccent.beat * 3);
+        ctx.fillStyle = `rgba(${AMBER},${0.5 + mapAccent.beat * 0.5})`;
         old.forEach((i) => {
-          if (!old.includes(i - 1) && i > 0) ctx.fillRect(0, Math.floor(i * bandH), W, 1);
-          if (!old.includes(i + 1) && i < ARCHIVE_BANDS - 1) ctx.fillRect(0, Math.floor((i + 1) * bandH), W, 1);
+          if (!old.includes(i - 1) && i > 0) ctx.fillRect(0, Math.floor(i * bandH) - (seam >> 1), W, seam);
+          if (!old.includes(i + 1) && i < ARCHIVE_BANDS - 1) ctx.fillRect(0, Math.floor((i + 1) * bandH) - (seam >> 1), W, seam);
         });
       }
     }
@@ -10444,8 +10597,10 @@ function injectGameById(gameId, options = {}) {
       const cx = W / 2, cy = H / 2, half = W * 0.36, open = H * 0.34 * Math.max(0.02, lid);
 
       // veins reaching in from the corners, redder with Heat
-      ctx.strokeStyle = `rgba(255,70,120,${0.05 + hr * 0.10})`;
-      ctx.lineWidth = 1.5;
+      // The arena's accent (from 50% Heat): the veins pulse on the beat, and the
+      // pupil (below) dilates with them.
+      ctx.strokeStyle = `rgba(255,70,120,${0.05 + hr * 0.10 + mapAccent.beat * 0.22})`;
+      ctx.lineWidth = 1.5 + mapAccent.beat * 1.2;
       for (let i = 0; i < 10; i++) {
         const fromLeft = i % 2 === 0, x0 = fromLeft ? cx - half * 1.25 : cx + half * 1.25, y0 = cy + (courtMapNoise(i + 70) - 0.5) * H * 0.9;
         ctx.beginPath();
@@ -10490,7 +10645,7 @@ function injectGameById(gameId, options = {}) {
         ctx.lineTo(ix + Math.cos(a) * irisR * 0.96, iy + Math.sin(a) * irisR * 0.96);
       }
       ctx.stroke();
-      const pupilR = irisR * (0.44 - hr * 0.14);      // it tightens as Heat rises
+      const pupilR = irisR * (0.44 - hr * 0.14) * (1 + mapAccent.beat * 0.28);      // it tightens as Heat rises
       ctx.fillStyle = "rgba(0,0,0,0.9)";
       ctx.beginPath(); ctx.arc(ix + look.x * irisR * 0.12, iy + look.y * irisR * 0.12, pupilR, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = "rgba(255,255,255,0.22)";
