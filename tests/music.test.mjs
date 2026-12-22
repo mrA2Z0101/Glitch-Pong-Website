@@ -416,3 +416,123 @@ test('the audio engine tells the court which track is playing and how far in', (
   assert.match(clock, /file: currentMusicFile, time: currentMusic\.currentTime/);
   assert.match(site, /currentMusicKey = key;\s+currentMusicFile = file;/);
 });
+
+// ── Each map's own accent (from 50% Heat) ────────────────────────────────────
+test('a map\'s own accent joins in at 50% Heat and is all there at Critical Heat', () => {
+  assert.equal(M.joined(0, 0.5, 0.8), 0);
+  assert.equal(M.joined(0.5, 0.5, 0.8), 0, 'nothing yet at exactly 50%');
+  assert.equal(M.joined(0.8, 0.5, 0.8), 1);
+  assert.equal(M.joined(1, 0.5, 0.8), 1);
+  assert.ok(Math.abs(M.joined(0.65, 0.5, 0.8) - 0.5) < 1e-9, 'half way at 65%');
+  let last = 0;
+  for (let heat = 0; heat <= 1.0001; heat += 0.01) {
+    const now = M.joined(heat, 0.5, 0.8);
+    assert.ok(now >= last - 1e-12 && now >= 0 && now <= 1, `never falls as Heat rises (${heat.toFixed(2)})`);
+    assert.ok(now - last < 0.06, 'and comes in gradually, not as a switch');
+    last = now;
+  }
+  assert.equal(M.joined(0.9, 0.7, 0.7), 1, 'a zero-width join is a step, not a division by zero');
+  assert.equal(M.joined(0.6, 0.7, 0.7), 0);
+});
+
+test('anything that takes turns changes turn while its light is down', () => {
+  // The pulse falls away after a beat, then rises into the next one. The turn
+  // has to change before that rise, or the wrong lamp would flicker first.
+  const attack = M.TUNING.attack;
+  for (let step = 0; step < 200; step++) {
+    const phase = (step + 0.5) / 200;          // never exactly on the line between falling and rising
+    const s = M.fromPhase(40 + phase, 120, 0.5);
+    assert.equal(M.pulsed(s), phase > 1 - attack ? 41 : 40, `phase ${phase.toFixed(4)}`);
+  }
+  // Walk through two beats: whenever the turn changes, the pulse is at its lowest.
+  let turn = M.pulsed(M.fromPhase(40, 120, 0.5));
+  for (let at = 40; at < 42; at += 1 / 240) {
+    const s = M.fromPhase(at, 120, 0.5), now = M.pulsed(s);
+    if (now !== turn) { assert.ok(s.beat < 0.01, `the turn changed with the pulse at ${s.beat.toFixed(3)}`); turn = now; }
+  }
+  assert.equal(turn, 42);
+  // ...and it works on a real track, including before its first beat.
+  const t = M.track(B.tracks['sounds/music/in_game_music1.mp3'], B.energyStep);
+  assert.ok(Number.isInteger(M.pulsed(M.at(t, 0))));
+});
+
+// Which function draws each arena's backdrop. The court maps are read from
+// the game's own table; the first four and ARCHIVE BUILD 0.1 draw themselves.
+const body = (name) => {
+  const from = site.indexOf(`    function ${name}(`);
+  assert.ok(from > 0, `${name} exists`);
+  const next = site.indexOf('\n    function ', from + 10);
+  return site.slice(from, next);
+};
+const arenaIds = () => {
+  const registry = site.slice(site.indexOf('const ARENA_REGISTRY = ['), site.indexOf('function getArena()'));
+  return [...registry.matchAll(/^\s{8}id:\s+"([a-z]+)"/gm)].map((m) => m[1]);
+};
+const backdropOf = () => {
+  const table = body('drawCourtMapBackdrop').match(/const draw = \{([\s\S]*?)\}\[currentArenaId\]/)[1].replace(/\/\/.*$/gm, '');
+  const map = { classic: 'drawSystemBackdrop', matrix: 'drawMatrixArena', construct: 'drawConstructBackdrop', blackhole: 'drawBlackHoleBackdrop', archive: 'drawArchiveBuild' };
+  for (const m of table.matchAll(/(\w+):\s*(\w+)/g)) map[m[1]] = m[2];
+  return map;
+};
+
+test('every arena has an accent of its own in its backdrop', () => {
+  const ids = arenaIds(), draws = backdropOf();
+  assert.equal(ids.length, 20);
+  assert.deepEqual(ids.slice().sort(), ['classic', 'matrix', 'construct', 'blackhole', ...A.IDS].sort(), 'the four original arenas and the sixteen maps with rules');
+  for (const id of ids) {
+    assert.ok(draws[id], `${id} has a backdrop to put an accent in`);
+    const code = body(draws[id]);
+    assert.match(code, /mapAccent\.(beat|bar|phase)/, `${id}: ${draws[id]} draws with the accent`);
+    assert.match(code, /The arena's accent \(from 50% Heat\)/, `${id}: and says what it is`);
+  }
+  // No two arenas share a backdrop, so none is left with another's accent...
+  assert.equal(new Set(ids.map((id) => draws[id])).size, 20);
+  // ...except that ARCHIVE BUILD 0.1 is drawn over the ordinary Glitch Arena, on purpose.
+  assert.match(body('drawArenaBase'), /else if \(!drawCourtMapBackdrop\(heatRatio\)\) \{\s+drawSystemBackdrop\(alpha\);/);
+});
+
+test('an accent is never on something the ball can touch or that tells a rule', () => {
+  // ROOFTOP's lightning turns the wind, a lit bumper kicks, LAST TRAIN's
+  // signals mean a train is coming, PENALTY BOX's posts are the goal, and so on.
+  const rules = ['drawCourtMapRules', 'drawCourtMapEdges', 'drawPenaltyPosts', 'drawOverflowSeam', 'drawLeakWalls', 'drawDefragWalls', 'drawFreefallGravity',
+    'drawCoolantIce', 'drawCoolantSkids', 'drawRooftopStorm', 'drawBeatWindow', 'drawBricks', 'drawBumpers', 'drawPortals', 'drawTrain', 'drawEchoGhosts', 'drawPanicDarkness'];
+  for (const name of rules) assert.doesNotMatch(body(name), /mapAccent|musicSignal|musicAmp/, `${name} draws something that matters in play`);
+  // BLACK-HOLE NEXUS: the core's size shows the pull, so the accent leaves it alone.
+  const hole = body('drawBlackHoleBackdrop');
+  assert.doesNotMatch(hole.slice(hole.indexOf('const coreR ='), hole.indexOf('\n', hole.indexOf('const coreR ='))), /mapAccent/);
+  // QUANTUM SHIFT's ring starts clear of the rim the ball goes in by.
+  assert.match(body('drawPortalBackdrop'), /p\.r \* \(1\.25 \+ mapAccent\.phase/);
+  // BREAKPOINT CROSSOVER's lit bricks keep away from the real ones on the centre line.
+  assert.match(body('drawBricksBackdrop'), /if \(Math\.abs\(x \+ bw \/ 2 - W \/ 2\) < bw \* 1\.2\) continue;/);
+});
+
+test('an accent only ever draws: nothing in play can read it', () => {
+  const blockFrom = site.indexOf('THE MAPS MOVE WITH THE MUSIC'), blockTo = site.indexOf('function drawArenaBase(');
+  const lines = site.split('\n');
+  let at = 0, seen = 0;
+  for (const line of lines) {
+    const inBlock = at >= blockFrom && at < blockTo;
+    at += line.length + 1;
+    if (!line.includes('mapAccent')) continue;
+    const text = line.trim();
+    if (inBlock) continue;
+    seen += 1;
+    // Outside the block that works it out, a line with the accent in it sets up a drawing call and nothing else.
+    assert.match(text, /^(\/\/|const |ctx\.|lamp\.|beam\.|if \(mapAccent\.on[ )])/, text.slice(0, 90));
+    assert.doesNotMatch(text, /Math\.random|mapAccent\.\w+\s*[-+*/]?=[^=]/, 'no dice (it would shift every later roll), and nobody else writes to it');
+    assert.doesNotMatch(text, /\b(ballX|ballY|vx|vy|leftY|rightY|leftScore|rightScore|heat)\s*[-+*/]?=[^=]/, text.slice(0, 90));
+  }
+  assert.ok(seen >= 30, `${seen} drawing lines use the accent`);
+  // It is worked out in one place, from the same things that hold the court's pulse back.
+  const update = site.slice(site.indexOf('function updateMusicSignal()'), site.indexOf('function musicLevel('));
+  assert.match(update, /musicAmp \+= \(allowed \* \(MUSIC_LOOK\.rest/);
+  assert.match(update, /mapAccent\.on \+= \(allowed \* MusicSignal\.joined\(hr, MUSIC_LOOK\.accentFrom \* sooner, MUSIC_LOOK\.accentFull \* sooner\)/);
+  assert.match(update, /mapAccent\.beat = musicSignal\.beat \* mapAccent\.on;\s+mapAccent\.bar = musicSignal\.bar \* mapAccent\.on;/);
+  assert.match(update, /mapAccent\.count = \(\(MusicSignal\.pulsed\(musicSignal\) % 240\) \+ 240\) % 240;/, 'never negative, and 240 divides by 2, 3, 4 and 6');
+  assert.match(site, /accentFrom: 0\.5,[^\n]*\n\s+accentFull: 0\.8,/);
+  // THE EYE'S LAIR counts towards the Eye's arrival (70% there), so its accent joins at 35%.
+  assert.match(update, /const sooner = eyeArrivesAt\(\) \/ HEAT_MAX;/);
+  assert.equal(A.TUNING.lairHeat, 0.7);
+  assert.ok(M.joined(0.45, 0.5 * A.TUNING.lairHeat, 0.8 * A.TUNING.lairHeat) > 0.4, 'well in by 45% Heat there');
+  assert.equal(M.joined(0.45, 0.5, 0.8), 0, 'and not at all anywhere else');
+});

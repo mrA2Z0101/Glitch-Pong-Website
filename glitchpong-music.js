@@ -12,6 +12,9 @@
 //   energy  0 to 1: how much is going on in the song right now
 //   count   which beat this is, for anything that alternates
 //
+// and says how far each map's own accent has joined in, which is a matter of
+// Heat alone (joined).
+//
 // When there is nothing to follow (music off, or a track with no beat data) a
 // clock that speeds up with Heat stands in, so the maps still move.
 //
@@ -138,5 +141,19 @@
 
   const quiet = () => ({ beat: 0, bar: 0, phase: 0, count: 0, energy: 0, bpm: 0, live: false });
 
-  return { TUNING, pulse, track, at, follow, free, freeBpm, fromPhase, quiet };
+  // How far a map's own accent has joined in: nothing up to `from` Heat, all
+  // of it from `full`, eased between the two.
+  function joined(heat, from, full) {
+    const x = clamp((heat - from) / Math.max(1e-6, full - from), 0, 1);
+    return x * x * (3 - 2 * x);
+  }
+
+  // Which beat the pulse is for: the one just gone, or the next one once the
+  // pulse has started rising into it. Anything that takes turns (left lamp,
+  // right lamp) counts with this, so the turn changes while the light is down.
+  function pulsed(s) {
+    return s.count + (s.phase > 1 - TUNING.attack ? 1 : 0);
+  }
+
+  return { TUNING, pulse, track, at, follow, free, freeBpm, fromPhase, quiet, joined, pulsed };
 });
