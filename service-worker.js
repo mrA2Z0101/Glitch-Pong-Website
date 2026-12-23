@@ -1,5 +1,5 @@
-const SHELL_CACHE = "glitch-pong-shell-v59";
-const RUNTIME_CACHE = "glitch-pong-runtime-v59";
+const SHELL_CACHE = "glitch-pong-shell-v60";
+const RUNTIME_CACHE = "glitch-pong-runtime-v60";
 
 const SHELL_FILES = [
   "./",
@@ -13,8 +13,8 @@ const SHELL_FILES = [
   "./glitchcade-floor.js?v=floor-7",
   "./glitchcade-state.js?v=floor-4",
   "./glitchcade-microgames.js?v=floor-4",
-  "./glitchpong-site.js?v=glitchcade-30",
-  "./glitchpong-beats.js?v=beats-1",
+  "./glitchpong-site.js?v=glitchcade-31",
+  "./glitchpong-beats.js?v=beats-2",
   "./glitchpong-music.js?v=music-2",
   "./glitchpong-arenas.js?v=arenas-4",
   "./glitchpong-ai.js?v=ai-1",

@@ -306,6 +306,10 @@ test('the Swift plugins have the names and methods the game calls', () => {
     for (const c of m[0].matchAll(/call\(p, "(\w+)"/g)) (called[m[1]] = called[m[1]] || new Set()).add(c[1]);
   }
   assert.deepEqual(Object.keys(called).sort(), ['GlitchGameCenter', 'GlitchHaptics']);
+  // The Game Center save (glitchpong-cloud.js) calls the same plugin for its own two methods.
+  const cloud = read('glitchpong-cloud.js');
+  assert.match(cloud, /window\.Capacitor\.Plugins\.GlitchGameCenter\)/);
+  for (const c of cloud.matchAll(/\bplugin\.(\w+)\(/g)) if (c[1] !== 'addListener') called.GlitchGameCenter.add(c[1]);
   for (const [name, methods] of Object.entries(called)) {
     assert.ok(swift[name], `${name} has a Swift plugin`);
     assert.deepEqual([...methods].sort(), swift[name].slice().sort(), `${name}: Swift and JavaScript list the same methods`);

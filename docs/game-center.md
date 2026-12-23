@@ -92,7 +92,8 @@ A point value can't be changed once its achievement is live, so new ones have to
 ## Where it lives
 
 - `ios-app/ios/App/App/GlitchGameCenterPlugin.swift`: the Capacitor plugin that talks to GameKit.
-- `glitchpong-native.js`: the ids, and what gets sent when. The only file that calls the plugin.
+- `glitchpong-native.js`: the ids, and what gets sent when.
+- `glitchpong-cloud.js`: the Game Center save, which uses the same plugin and the same sign-in. It is switched off until iCloud is set up too: see "Game Center save" in [`ios-app/README.md`](../ios-app/README.md).
 - `glitchpong-site.js`: search for `Game Center` for the sign-in at launch, the sync and the three buttons.
 
 `tests/native.test.mjs` covers the JavaScript side with a stand-in plugin. Nothing in the tests talks to Game Center itself: signing in, a score appearing on a leaderboard and an achievement appearing in the Game Center app all have to be checked on a real iPhone once the setup above is done.

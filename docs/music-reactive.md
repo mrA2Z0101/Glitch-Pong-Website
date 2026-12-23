@@ -127,7 +127,7 @@ Two cases have no song to follow:
    entry in `glitchpong-beats.js`, or while the file still lists a track the
    game no longer plays.
 
-Don't edit `glitchpong-beats.js` by hand. It is about 57 KB for 33 tracks.
+Don't edit `glitchpong-beats.js` by hand. It is about 58 KB for 33 tracks.
 
 A track with no steady beat (ambient, a drone) gets no entry and falls back to
 the stand-in clock. The script says so.
@@ -205,9 +205,9 @@ because the camera zooms in as Heat rises and would push the walls out of view).
   worst. The bar start was right for all four possible positions, and a bar of
   three in the middle of a track was followed.
 - **Noise, a drone and silence** give no beats.
-- **Two independent beat trackers** (librosa and essentia) were run on all 33
-  tracks. On 28 tracks at least one of them agrees with this one on 75% or more
-  of the beats. The two agree with each other on 19.
+- **Two independent beat trackers** (librosa and essentia) were run on the 32
+  in-match tracks. On 28 of them at least one agrees with this one on 75% or
+  more of the beats. The two agree with each other on 19.
 - **In a browser**, phone-sized: on one arena the pulse was checked beat by
   beat and changed within one frame of each of the track's beats. All twenty
   arenas pulsed at their track's tempo with no page errors. Battery saver, the
@@ -241,19 +241,22 @@ because the camera zooms in as Heat rises and would push the walls out of view).
 - **By ear.** Nobody has listened to a track while watching the court. The
   checks above say the pulse lands on the audio's own accents. They cannot say
   it lands where a person would tap their foot.
-- **Five tracks neither other tracker agrees on.** Listen to these first:
+- **Four tracks neither other tracker agrees on.** Listen to these first:
 
   | Track | This tracker | librosa | essentia | What differs |
   |---|---|---|---|---|
   | `construct_music5` | 101 | 135 | 134 | Tempo: twos or threes |
   | `construct_music1` | 87 | 174 | 116 | Tempo |
-  | `Menu Music` | 88 | 117 | 88 | Half a beat apart from essentia (the menu doesn't pulse yet, so this one doesn't show) |
   | `penalty_music1` | 122 | 122 | 122 | Same tempo, a third of a beat apart |
   | `construct_music3` | 100 | 100 | 100 | Same tempo, agreeing on about 70% of beats |
 
   On each of these, this tracker's beats land on more new sound than either
-  of the others' do, which is why its answer was kept. On four of the five
+  of the others' do, which is why its answer was kept. On three of the four
   they also land on more bass; on `construct_music1` essentia's do.
+- **The menu theme.** `menu_theme.mp3` replaced the old menu track after those
+  comparisons. Its beats come from this tracker alone (110 beats a minute, with
+  a beat strength of 2.2, where a grid laid down at random scores 1) and were
+  not compared with the other two. The menu doesn't pulse, so nothing shows yet.
 - **Bar starts on real tracks.** There is nothing to compare them with. A
   wrong one moves the stronger pulse to another beat of the bar; the beat
   itself is unaffected.

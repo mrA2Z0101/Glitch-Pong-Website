@@ -12,6 +12,9 @@
   "plugins": {
     "SystemBars": {
       "hidden": true
+    },
+    "GlitchGameCenter": {
+      "saves": false
     }
   }
 }

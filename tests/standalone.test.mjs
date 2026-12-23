@@ -74,3 +74,24 @@ test('the app page loads only scripts that the build copies', () => {
   // Left out on purpose: the arcade, the admin panel and the socket.io server script.
   assert.ok(!/glitchcade\.js|glitchpong-admin|socket\.io/.test(scripts.join(' ')));
 });
+
+test('the app page repairs the status-0 answers its web view gives for sound files', () => {
+  // Capacitor on iOS serves local mp3 files with no HTTP status. Without this the game's
+  // response.ok check fails and every sound effect is silent on a real iPhone, which no
+  // browser run of the page would show.
+  const page = read('ios-app/src/index.html');
+  assert.match(page, /window\.fetch = function/);
+  assert.match(page, /response\.status !== 0/);
+  assert.ok(page.indexOf('window.fetch = function') < page.indexOf('<script src="glitchpong-site.js"'), 'installed before the game loads');
+});
+
+test('the menu theme is the song the game plays on its menus, and the file is there', () => {
+  const src = read('glitchpong-site.js');
+  const file = src.match(/menuMusic: "([^"]+)"/)[1];
+  assert.equal(file, 'sounds/music/menu_theme.mp3');
+  assert.ok(existsSync(new URL(`../${file}`, import.meta.url)), `${file} exists`);
+  assert.ok(!existsSync(new URL('../sounds/music/Menu Music.mp3', import.meta.url)), 'the old menu track is gone');
+  // Every start of the menu music uses the one volume set for this track.
+  assert.equal(src.match(/playMusicSource\(SOUND_FILES\.menuMusic, "menu", MENU_MUSIC_VOLUME,/g).length, 4);
+  assert.doesNotMatch(src, /playMusicSource\(SOUND_FILES\.menuMusic, "menu", 0\./);
+});
