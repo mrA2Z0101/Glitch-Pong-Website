@@ -25,7 +25,10 @@ test('the app leaves out exactly the cosmetics that need the arcade', () => {
   const app = loadCosmetics(true);
   const dropped = ids(web).filter((id) => !ids(app).includes(id));
   assert.deepEqual(dropped.sort(), ['paddle-brickwork', 'paddle-shopkeeper', 'title-brickbreaker']);
-  assert.equal(ids(app).length, ids(web).length - dropped.length, 'nothing was added');
+  // The one thing the app adds is its Home Screen icons (tests/app-icons.test.mjs).
+  const added = ids(app).filter((id) => !ids(web).includes(id));
+  assert.ok(added.length > 0 && added.every((id) => id.startsWith('icon-')), 'only app icons were added');
+  assert.equal(ids(app).length, ids(web).length - dropped.length + added.length);
 });
 
 test('nothing left in the app unlocks from Breakpoint or the prize counter', () => {

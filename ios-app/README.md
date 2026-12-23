@@ -51,8 +51,8 @@ npm run sync
 | `src/index.html` | The app's only page. It loads Glitch Pong and nothing else. |
 | `build-www.mjs` | Copies the page, Glitch Pong's scripts and the images and sounds they name into `www/`. |
 | `capacitor.config.json` | App name and id, background colour, hidden status bar, the Game Center save switch. |
-| `ios/App/App/Glitch*.swift` | The app's own native code: haptics and Game Center, as two small Capacitor plugins. |
-| `ios/` | The Xcode project. The app icon and launch screen are under `ios/App/App/Assets.xcassets`. |
+| `ios/App/App/Glitch*.swift` | The app's own native code: haptics, Game Center and the Home Screen icon, as three small Capacitor plugins. |
+| `ios/` | The Xcode project. The app icon, the extra icons from the Store (`AppIcon-<id>`) and the launch screen are under `ios/App/App/Assets.xcassets`. |
 | `../glitchpong-cloud.js` | Decides when the save goes up to Game Center and when it comes back (see below). |
 | `www/`, `node_modules/` | Built or downloaded. Not kept in git. |
 
@@ -75,6 +75,8 @@ The page sets `window.GLITCH_PONG_STANDALONE = true`, and `glitchpong-site.js` a
 - The phone taps and rumbles along with the match. Settings → Controls has the
   OFF / LIGHT / FULL switch (see `docs/haptics.md`).
 - Leaderboards and achievements go to Game Center once it is set up (see below).
+- The Store has an **APP ICONS** tab: icons you earn or buy that replace the Glitch Pong
+  icon on the Home Screen (see `docs/app-icons.md`).
 - The app is locked to landscape and is iPhone-only.
 - With the Game Center save switched on (next section), progress is saved to the player's
   Game Center account. The website keeps its save in the browser only.
@@ -82,10 +84,11 @@ The page sets `window.GLITCH_PONG_STANDALONE = true`, and `glitchpong-site.js` a
   the game its own sound files without an HTTP status, and the game would otherwise treat
   every one as failed and play no effects (music is unaffected).
 
-`tests/standalone.test.mjs`, `tests/daily.test.mjs`, `tests/native.test.mjs` and
-`tests/cloud-save.test.mjs` cover the list above.
-They don't run the Swift code or touch a real phone: how the haptics feel and whether Game
-Center accepts a score can only be checked on an iPhone.
+`tests/standalone.test.mjs`, `tests/daily.test.mjs`, `tests/native.test.mjs`,
+`tests/app-icons.test.mjs` and `tests/cloud-save.test.mjs` cover the list above.
+They don't run the Swift code or touch a real phone: how the haptics feel, whether Game
+Center accepts a score and whether the icon changes can only be checked on an iPhone
+or, for the icon, in the iOS simulator.
 
 ## Game Center save
 

@@ -47,6 +47,7 @@ const STANDALONE_LAIR_SURVIVALS = 5;
 const DailyGlitch = GLITCH_STANDALONE && typeof GlitchDaily !== "undefined" ? GlitchDaily : null;
 const NativeHaptics = typeof GlitchNative !== "undefined" ? GlitchNative.haptics : null;
 const NativeGameCenter = typeof GlitchNative !== "undefined" ? GlitchNative.gameCenter : null;
+const NativeAppIcon = typeof GlitchNative !== "undefined" ? GlitchNative.appIcon : null;
 // What the maps pulse to. glitchpong-beats.js is where the beats fall in each
 // music track, and glitchpong-music.js turns "the song is 73 seconds in" into a
 // beat. On a page without them nothing pulses.
@@ -626,13 +627,23 @@ function glitchBreakpointSectors() {
   } catch (e) { return 0; }
 }
 
+// The longest run of Daily Glitch wins on consecutive days (the app only).
+function glitchDailyBestStreak() {
+  if (!DailyGlitch) return 0;
+  try { return DailyGlitch.sanitize(JSON.parse(localStorage.getItem(DailyGlitch.KEY) || "null")).bestStreak || 0; }
+  catch (e) { return 0; }
+}
+
 // Some cosmetics unlock from things the cosmetics module can't see for itself:
-// achievements, online wins, coins earned in the arcade, sectors in Break Point.
+// achievements, online wins, coins earned in the arcade, sectors in Break Point,
+// the Daily Glitch streak.
 if (typeof GlitchCosmetics !== "undefined" && GlitchCosmetics.setContext) {
   GlitchCosmetics.setContext(() => {
     const w = GlitchcadeWallet.get();
     return {
-      stats: Object.assign(GlitchAchievements.counters, { coinsEarned: w.earned || 0, breakpointSectors: glitchBreakpointSectors() }),
+      stats: Object.assign(GlitchAchievements.counters, {
+        coinsEarned: w.earned || 0, breakpointSectors: glitchBreakpointSectors(), dailyBestStreak: glitchDailyBestStreak()
+      }),
       achievements: GlitchAchievements.unlocked,
       coins: w.coins || 0
     };
@@ -2991,6 +3002,7 @@ function injectGameById(gameId, options = {}) {
     let xpBarGlow        = 0;     // bright flash when XP arrives
     let matchRallyHits   = 0;     // hits this match for XP tracking
     let matchMaxDeficit  = 0;     // biggest lead the opponent had this match (for comeback achievements)
+    let matchHitCritical = false; // a rally reached Critical Heat this match (for the CRITICAL app icon)
     let matchBossHit     = false; // did boss hit a player this match?
     let matchStartScore  = {left:0, right:0};
     let matchStartLevel  = 1;     // level snapshot at match start for summary delta
@@ -3003,6 +3015,7 @@ function injectGameById(gameId, options = {}) {
     // match summary.
     function syncCosmeticUnlocks() {
       if (typeof GlitchCosmetics === "undefined") return [];
+      GlitchCosmetics.refreshContext();   // counters and the daily streak may have moved a moment ago
       const fresh = GlitchCosmetics.syncUnlocks(GlitchProgression.data);
       if (fresh.length) GlitchProgression.save();
       return fresh;
@@ -4297,6 +4310,7 @@ function injectGameById(gameId, options = {}) {
       GlitchProgression.beginMatch();
       beginCosmeticMatch();
       matchMaxDeficit = 0;
+      matchHitCritical = false;
       matchStartLevel = GlitchProgression.level;
       syncUiForScreen();
     }
@@ -10993,7 +11007,8 @@ function injectGameById(gameId, options = {}) {
       victory: "Plays over the match-winning point when you are the one who wins it.",
       sound: "Replaces your paddle-hit and score sounds. Tap a card to hear it.",
       title: "Shown under your name on the match intro card and in online lobbies. Online, your opponent sees your Player 1 title.",
-      plate: "The frame around your name on the match intro card and in online lobbies. Online, your opponent sees your Player 1 nameplate."
+      plate: "The frame around your name on the match intro card and in online lobbies. Online, your opponent sees your Player 1 nameplate.",
+      icon: "The Glitch Pong icon on your Home Screen. There is one for the whole phone, and iOS shows its own short notice each time it changes."
     };
     let storeSide = "blue";      // which paddle the locker is editing
     let storeSlot = "paddle";    // one of GlitchCosmetics.SLOTS
@@ -11001,6 +11016,42 @@ function injectGameById(gameId, options = {}) {
     let storeSetsOpen = false;
     let storePreviewRaf = 0;
     const storePreviewTrails = new WeakMap();
+
+    // The app's Home Screen icon (the APP ICONS tab, which only the iPhone app has).
+    // The phone decides which icon is on, so this holds what it last said and the
+    // Store shows that, not what the save remembers.
+    const appIcon = { supported: false, icon: "default", busy: "", note: "" };
+    const appIconImage = new Image();     // the standard icon's own picture, for its card
+    let appIconImageReady = false;
+    appIconImage.onload = () => { appIconImageReady = true; };
+    function refreshAppIcon() {
+      if (!NativeAppIcon || typeof GlitchCosmetics === "undefined") return Promise.resolve(appIcon);
+      return NativeAppIcon.get().then((now) => {
+        appIcon.supported = !!now.supported;
+        appIcon.icon = GlitchCosmetics.find("icon", now.icon) ? now.icon : "default";
+        // Keep the save in step, e.g. after a save from another phone was loaded.
+        if (GlitchCosmetics.getSaved("blue", "icon") !== appIcon.icon) GlitchCosmetics.equip("blue", "icon", appIcon.icon);
+        return appIcon;
+      });
+    }
+    function useAppIcon(id) {
+      if (appIcon.busy || !GlitchCosmetics.isUnlocked("icon", id, GlitchProgression.data)) return;
+      if (!NativeAppIcon || !appIcon.supported) return;
+      appIcon.busy = id;
+      appIcon.note = "";
+      buildStorePane();
+      NativeAppIcon.set(id).then((now) => {
+        appIcon.icon = GlitchCosmetics.find("icon", now.icon) ? now.icon : "default";
+        GlitchCosmetics.equip("blue", "icon", appIcon.icon);
+        triggerMenuGlitch();
+      }, () => {
+        appIcon.note = "iOS did not change the icon. Nothing was changed: try again.";
+      }).then(() => {
+        appIcon.busy = "";
+        if (currentScreen === "store") buildStorePane();
+      });
+    }
+    refreshAppIcon();   // ask once at the start, so the tab is right the first time it opens
 
     function escapeStoreText(text) {
       return String(text).replace(/[&<>"]/g, ch => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", "\"":"&quot;" }[ch]));
@@ -11016,7 +11067,9 @@ function injectGameById(gameId, options = {}) {
       const data = GlitchProgression.data;
       const info = GlitchCosmetics.SLOT_INFO[storeSlot];
       const items = GlitchCosmetics.CATALOG[storeSlot];
-      const equipped = GlitchCosmetics.getSaved(storeSide, storeSlot, data);
+      const iconTab = storeSlot === "icon";
+      if (iconTab && !appIconImage.src) appIconImage.src = "assets/app_icon.png";
+      const equipped = iconTab ? appIcon.icon : GlitchCosmetics.getSaved(storeSide, storeSlot, data);
       const sideColor = getPaddleColor(storeSide);
       const coins = GlitchcadeWallet.get().coins;
       const shuffling = GlitchCosmetics.getShuffle(info.shared ? "blue" : storeSide) && info.shuffle !== false;
@@ -11072,7 +11125,12 @@ function injectGameById(gameId, options = {}) {
               <span style="font:10px monospace;color:rgba(235,245,255,.5);">${prog.current}/${prog.target}</span>
             </div>`;
         } else if (isOn) {
-          action = `<div style="padding:8px 0;border-radius:9px;text-align:center;font:bold 11px monospace;letter-spacing:.1em;color:${sideColor.hex};border:1px solid ${sideColor.hex};background:${sideColor.hex}1a;">✓ EQUIPPED</div>`;
+          action = `<div style="padding:8px 0;border-radius:9px;text-align:center;font:bold 11px monospace;letter-spacing:.1em;color:${sideColor.hex};border:1px solid ${sideColor.hex};background:${sideColor.hex}1a;">✓ ${iconTab ? "ON YOUR HOME SCREEN" : "EQUIPPED"}</div>`;
+        } else if (iconTab && !appIcon.supported) {
+          action = `<div style="padding:8px 0;text-align:center;font:bold 10px monospace;letter-spacing:.06em;color:rgba(235,245,255,.45);">UNLOCKED</div>`;
+        } else if (iconTab) {
+          const changing = appIcon.busy === item.id;
+          action = `<button type="button" data-store-equip="${item.id}" ${appIcon.busy ? "disabled" : ""} style="${plainBtn}color:#eafcff;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.05);${appIcon.busy && !changing ? "opacity:.45;" : ""}">${changing ? "CHANGING…" : "USE THIS ICON"}</button>`;
         } else {
           action = `<button type="button" data-store-equip="${item.id}" style="${plainBtn}color:#eafcff;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.05);">EQUIP</button>`;
         }
@@ -11127,7 +11185,9 @@ function injectGameById(gameId, options = {}) {
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:6px;margin-bottom:12px;">${GlitchCosmetics.SLOTS.map(slot => slotBtn(slot, GlitchCosmetics.SLOT_INFO[slot].label)).join("")}</div>
         <div style="padding:9px 12px;margin-bottom:10px;border-left:2px solid ${sideColor.hex};background:rgba(255,255,255,.03);font:10px/1.6 monospace;color:rgba(235,245,255,.62);">
           ${STORE_SLOT_NOTES[storeSlot] || ""}
-          Everything here is cosmetic only. Colours are set in Settings → Appearance.
+          ${iconTab ? "" : "Everything here is cosmetic only. Colours are set in Settings → Appearance."}
+          ${iconTab && !appIcon.supported ? `<div style="margin-top:4px;color:#ffd166;">THIS DEVICE CAN'T CHANGE THE APP'S ICON. What you unlock here is kept for an iPhone that can.</div>` : ""}
+          ${iconTab && appIcon.note ? `<div style="margin-top:4px;color:#ff8fab;">${escapeStoreText(appIcon.note)}</div>` : ""}
           ${shuffling ? `<div style="margin-top:4px;color:#8ff5b1;">SHUFFLE IS ON: each match picks a random unlocked item for this slot. What you equip here comes back when you turn it off.</div>` : ""}
         </div>
         <div style="margin-bottom:12px;">
@@ -11152,6 +11212,7 @@ function injectGameById(gameId, options = {}) {
         }
       });
       on("[data-store-equip]", btn => {
+        if (storeSlot === "icon") { useAppIcon(btn.getAttribute("data-store-equip")); return; }
         if (GlitchCosmetics.equip(storeSide, storeSlot, btn.getAttribute("data-store-equip"), GlitchProgression.data)) {
           triggerMenuGlitch();
           buildStorePane();
@@ -11290,6 +11351,11 @@ function injectGameById(gameId, options = {}) {
         GlitchCosmetics.drawNameplate(pctx, plate, cw / 2, ch / 2 - (title ? 20 : 14), {
           name: storeSide === "blue" ? "PLAYER 1" : "PLAYER 2", title, rgb: color.rgb, align: "center", t
         });
+      } else if (storeSlot === "icon") {
+        // The icon as the Home Screen shows it. It is a still: nothing to animate.
+        const size = Math.min(92, ch - 16);
+        GlitchCosmetics.drawAppIconTile(pctx, id, cw / 2 - size / 2, ch / 2 - size / 2, size,
+          { dpr, img: appIconImageReady ? appIconImage : null });
       } else if (storeSlot === "sound") {
         let sim = storePreviewTrails.get(canvasEl);
         if (!sim) { sim = { timer: 9, last: t, plays: 0, kind: "hit" }; storePreviewTrails.set(canvasEl, sim); }
@@ -13156,6 +13222,7 @@ function injectGameById(gameId, options = {}) {
       GlitchProgression.beginMatch();
       beginCosmeticMatch();
       matchMaxDeficit = 0;
+      matchHitCritical = false;
       matchStartLevel  = GlitchProgression.level;
       matchRallyHits = 0;
       matchBestRally = 0;
@@ -13264,6 +13331,11 @@ function injectGameById(gameId, options = {}) {
       currentScreen = "store";
       syncUiForScreen();
       buildStorePane();
+      // The icon can be changed back from outside the game (a reinstall, a restore).
+      const before = `${appIcon.supported}:${appIcon.icon}`;
+      refreshAppIcon().then(() => {
+        if (currentScreen === "store" && storeSlot === "icon" && before !== `${appIcon.supported}:${appIcon.icon}`) buildStorePane();
+      });
     });
 
     statsBtn.addEventListener("click", () => {
@@ -13945,12 +14017,15 @@ function injectGameById(gameId, options = {}) {
           if (achievementsCount()) {
             if (playerWon && opponentScore === 0) GlitchAchievements.count("shutoutWins");
             if (playerWon && matchMaxDeficit >= 4) GlitchAchievements.count("comebackWins");
+            if (playerWon && matchHitCritical) GlitchAchievements.count("criticalWins");
             if (playerWon && !twoPlayerMode && aiDifficulty === "hard") GlitchAchievements.count("hardWins");
             GlitchAchievements.check();
           }
           // In local 2P either side can earn mastery; against the AI only you can.
           const masteredNow = (!aiVsAiMode && !customMatch && (twoPlayerMode || playerWon))
             ? creditCosmeticWin(matchWinner === "left" ? "blue" : "red") : [];
+          // The daily result goes in first: a streak can unlock something in the Store.
+          const dailyResult = dailyMatch ? finishDailyMatch(playerWon, playerScore, opponentScore, !!winWallet) : null;
           const newCosmetics = (aiVsAiMode || customMatch) ? [] : masteredNow.concat(syncCosmeticUnlocks());
           progSummaryData = {
             totalXP:     summaryResult.totalXP    || 0,
@@ -13958,7 +14033,7 @@ function injectGameById(gameId, options = {}) {
             levelBefore: matchStartLevel,
             levelAfter:  GlitchProgression.level,
             newCosmetics,
-            daily: dailyMatch ? finishDailyMatch(playerWon, playerScore, opponentScore, !!winWallet) : null
+            daily: dailyResult
           };
           progSummaryTimer = 0;
           progScreen = "matchSummary";
@@ -14465,6 +14540,7 @@ function injectGameById(gameId, options = {}) {
       criticalHeat = (heat >= HEAT_CRITICAL && !bossModeActive && !roundFrozen);
       if (criticalHeat && !wasCritical) {
         criticalHeatTimer = 160; glitchPulse = Math.max(glitchPulse, 20);
+        matchHitCritical = true;
         if (achievementsCount()) GlitchAchievements.count("criticalHeat");
       }
       // The app rumbles for as long as Critical Heat lasts: one pattern a second,

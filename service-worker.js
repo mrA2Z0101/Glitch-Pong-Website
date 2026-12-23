@@ -1,5 +1,5 @@
-const SHELL_CACHE = "glitch-pong-shell-v60";
-const RUNTIME_CACHE = "glitch-pong-runtime-v60";
+const SHELL_CACHE = "glitch-pong-shell-v61";
+const RUNTIME_CACHE = "glitch-pong-runtime-v61";
 
 const SHELL_FILES = [
   "./",
@@ -13,14 +13,14 @@ const SHELL_FILES = [
   "./glitchcade-floor.js?v=floor-7",
   "./glitchcade-state.js?v=floor-4",
   "./glitchcade-microgames.js?v=floor-4",
-  "./glitchpong-site.js?v=glitchcade-31",
+  "./glitchpong-site.js?v=glitchcade-32",
   "./glitchpong-beats.js?v=beats-2",
   "./glitchpong-music.js?v=music-2",
   "./glitchpong-arenas.js?v=arenas-4",
   "./glitchpong-ai.js?v=ai-1",
   "./glitchpong-admin.js?v=admin-4",
   "./glitchpong-p2p.js?v=p2p-3",
-  "./glitchpong-cosmetics.js?v=cosmetics-4",
+  "./glitchpong-cosmetics.js?v=cosmetics-5",
   "./glitchcade-breakpoint-prizes.js?v=bp-prizes-1",
   "./vendor/three.module.min.js",
   "./vendor/three-addons/utils/BufferGeometryUtils.js",

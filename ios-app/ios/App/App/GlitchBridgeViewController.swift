@@ -6,6 +6,7 @@ import Capacitor
 class GlitchBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(GlitchHapticsPlugin())
+        bridge?.registerPluginInstance(GlitchAppIconPlugin())
         bridge?.registerPluginInstance(GlitchGameCenterPlugin())
     }
 }
