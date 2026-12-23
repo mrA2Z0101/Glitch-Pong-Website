@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 
 // The iPhone app's native side (glitchpong-native.js): haptics and Game Center.
+// (The Home Screen icon has tests of its own: tests/app-icons.test.mjs.)
 // The Swift plugins are stood in for here, so these tests cover what the game
 // asks of them and that the two sides agree on names. They do not run any Swift.
 // See docs/haptics.md and docs/game-center.md.
@@ -305,7 +306,7 @@ test('the Swift plugins have the names and methods the game calls', () => {
   for (const m of source.matchAll(/const p = plugin\("(\w+)"\);[\s\S]*?\n {4}\}/g)) {
     for (const c of m[0].matchAll(/call\(p, "(\w+)"/g)) (called[m[1]] = called[m[1]] || new Set()).add(c[1]);
   }
-  assert.deepEqual(Object.keys(called).sort(), ['GlitchGameCenter', 'GlitchHaptics']);
+  assert.deepEqual(Object.keys(called).sort(), ['GlitchAppIcon', 'GlitchGameCenter', 'GlitchHaptics']);
   // The Game Center save (glitchpong-cloud.js) calls the same plugin for its own two methods.
   const cloud = read('glitchpong-cloud.js');
   assert.match(cloud, /window\.Capacitor\.Plugins\.GlitchGameCenter\)/);

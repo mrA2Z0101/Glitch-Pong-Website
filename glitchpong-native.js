@@ -1,8 +1,9 @@
 "use strict";
 
-// The iPhone app's native side, as the game sees it: haptics and Game Center.
+// The iPhone app's native side, as the game sees it: haptics, Game Center and the
+// app's Home Screen icon.
 //
-// The app's Swift code (ios-app/ios/App/App/Glitch*Plugin.swift) registers two
+// The app's Swift code (ios-app/ios/App/App/Glitch*Plugin.swift) registers three
 // Capacitor plugins, and Capacitor puts them on window.Capacitor.Plugins. This file
 // talks to them for everything except the Game Center save, which has a file of its
 // own (glitchpong-cloud.js) and uses the same Game Center plugin. Where the plugins
@@ -10,7 +11,8 @@
 // false, so glitchpong-site.js never has to ask where it is running.
 //
 // What a haptic feels like is decided here, not in Swift: the app only plays the
-// list of taps and rumbles it is handed. See docs/haptics.md and docs/game-center.md.
+// list of taps and rumbles it is handed. See docs/haptics.md, docs/game-center.md
+// and docs/app-icons.md.
 (function (root, factory) {
   const api = factory(root);
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -227,8 +229,40 @@
     }
   };
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // APP ICON
+  //
+  // The icon on the Home Screen, picked in the Store's APP ICONS tab. An icon's
+  // name here is its id in the Store catalog (APP_ICONS in glitchpong-cosmetics.js);
+  // "default" is the one the app came with. The phone keeps which icon is on, so
+  // the game asks it instead of remembering.
+  // ═══════════════════════════════════════════════════════════════════════
+  const ICON_ID_RE = /^[a-z0-9]{1,40}$/;
+  function iconAnswer(result) {
+    const icon = result && typeof result.icon === "string" && ICON_ID_RE.test(result.icon) ? result.icon : "default";
+    return { supported: !!(result && result.supported), icon };
+  }
+
+  const appIcon = {
+    get available() { return !!plugin("GlitchAppIcon"); },
+    // Resolves to { supported, icon }: whether this device can change the icon,
+    // and the one that is on now. Never rejects.
+    get() {
+      const p = plugin("GlitchAppIcon");
+      if (!p) return Promise.resolve(iconAnswer(null));
+      return call(p, "get").then(iconAnswer, () => iconAnswer(null));
+    },
+    // Changes the icon. iOS shows its own notice when it has. Resolves to the same
+    // { supported, icon } as get(); rejects if the icon was not changed.
+    set(id) {
+      const p = plugin("GlitchAppIcon");
+      if (!p || typeof id !== "string" || !ICON_ID_RE.test(id)) return Promise.reject(new Error("The app icon can't be changed here."));
+      return call(p, "set", { icon: id }).then(iconAnswer);
+    }
+  };
+
   return {
-    haptics, gameCenter,
+    haptics, gameCenter, appIcon,
     // For tests: stand-in plugins, in place of window.Capacitor.Plugins.
     use(plugins) { injected = plugins || null; }
   };

@@ -16,6 +16,7 @@ Cosmetics never change gameplay. A paddle skin keeps the paddle's hitbox and a b
 | `victory` | An effect over the match-winning point | Per side |
 | `sound` | The paddle-hit and score sounds, synthesised with Web Audio | Per side |
 | `title`, `plate` | The match intro card and the online lobby | Per side |
+| `icon` | The app's icon on the iPhone Home Screen. The iPhone app only (see `docs/app-icons.md`) | Shared |
 
 Equipping an item in a shared slot sets it for both sides.
 
@@ -32,7 +33,7 @@ Each item has one `unlock` rule:
 | `coins(cost)` | Bought with Glitchcade coins, in the Store or at the rack on PRIZETRON's counter |
 | `ach(id, label)` | The achievement with that id is unlocked |
 
-Extra stats come from `GlitchCosmetics.setContext()` in `glitchpong-site.js`: every achievement counter (`onlineWins`, `setWins`, ...), `coinsEarned`, and `breakpointSectors`. Breakpoint counts sectors cleared by hand under `glitchcade_breakpoint_v1`.
+Extra stats come from `GlitchCosmetics.setContext()` in `glitchpong-site.js`: every achievement counter (`onlineWins`, `setWins`, `criticalWins`, ...), `coinsEarned`, `breakpointSectors`, and `dailyBestStreak` (the longest Daily Glitch streak, which only the iPhone app has). Breakpoint counts sectors cleared by hand under `glitchcade_breakpoint_v1`.
 
 An item marked `SECRET` shows as `? ? ?` in the Store until it is earned.
 

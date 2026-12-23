@@ -19,6 +19,9 @@ const GlitchCosmetics = (function () {
   const OWNERS = ["blue", "red"];
   const SLOTS = ["paddle", "trail", "ball", "hit", "score", "dash", "teleport",
                  "net", "board", "countdown", "victory", "sound", "title", "plate"];
+  // Slots only the iPhone app has. They join SLOTS there (see below), so the
+  // website's Store never shows something it can't put on.
+  const APP_SLOTS = ["icon"];
   const MASTERY_WINS = 25;      // wins with an item equipped to earn its gold trim
   const ID_RE = /^[a-z0-9_-]{1,40}$/i;
 
@@ -234,11 +237,33 @@ const GlitchCosmetics = (function () {
     item("allseeing", "ALL-SEEING",  "legendary", ach("boss_10", "UNLOCK THE STARING CONTEST ACHIEVEMENT"), "A plate with the Eye set into it. It blinks.", SECRET)
   ];
 
+  // The app's icon on the iPhone Home Screen. Each one is a picture built into the
+  // app (ios-app/ios/App/App/Assets.xcassets/AppIcon-<id>.appiconset), drawn by
+  // drawAppIcon() below. The app-only slot: see APP_SLOTS.
+  const APP_ICONS = [
+    item("default",        "NEON CORE",        "common",    FREE,                  "The icon the game came with."),
+    item("deadchannel",    "DEAD CHANNEL",     "common",    lvl(5),                "The G on a channel with nothing on it. A few pixels are stuck."),
+    item("classicgrid",    "CLASSIC GRID",     "rare",      arena("classic", 5),   "Two paddles, one ball and a grid. Where it all started."),
+    item("mainframe",      "MATRIX MAINFRAME", "rare",      arena("matrix", 3),    "The G, written in falling green code."),
+    item("construct",      "THE CONSTRUCT",    "rare",      arena("construct", 3), "The G as a blueprint, with its measurements."),
+    item("highscore",      "HIGH SCORE",       "rare",      coins(50),             "An arcade marquee with every other bulb lit."),
+    item("streak",         "STREAK",           "rare",      stat("dailyBestStreak", 7, "WIN THE DAILY GLITCH 7 DAYS IN A ROW"), "The G with a flame beside it, and a 7 on the flame."),
+    item("mixtape",        "MIXTAPE",          "epic",      coins(70),             "A cassette with the G written on the label by hand."),
+    item("critical",       "CRITICAL",         "epic",      stat("criticalWins", 3, "WIN 3 MATCHES THAT REACHED CRITICAL HEAT"), "The G, white-hot, cracking everything around it."),
+    item("eye",            "THE EYE",          "legendary", boss(5),               "The Surveillance Eye. The G is what it is looking at."),
+    item("eventhorizon",   "EVENT HORIZON",    "legendary", arena("blackhole", 8), "A black hole whose ring of light bends into a G."),
+    item("nodaysoff",      "NO DAYS OFF",      "legendary", stat("dailyBestStreak", 30, "WIN THE DAILY GLITCH 30 DAYS IN A ROW"), "Solid gold, with a 30 on the flame."),
+    item("goldmaster",     "GOLD MASTER",      "legendary", lvl(50),               "A solid gold G on black. The top of the level ladder."),
+    item("missingtexture", "MISSING TEXTURE",  "epic",      ach("world_tour", "UNLOCK THE WORLD TOUR ACHIEVEMENT"), "The pink and black squares a game shows when a picture fails to load.", SECRET),
+    item("stealth",        "STEALTH",          "epic",      stat("shutoutWins", 3, "WIN 3 MATCHES WITHOUT GIVING UP A POINT"), "A black G on black. Good luck finding it.", SECRET)
+  ];
+
   const CATALOG = {
     paddle: PADDLE_SKINS, trail: BALL_TRAILS, ball: BALL_SKINS,
     hit: HIT_EFFECTS, score: SCORE_EFFECTS, dash: DASH_EFFECTS, teleport: TELEPORT_EFFECTS,
     net: NET_STYLES, board: SCORE_DISPLAYS, countdown: COUNTDOWN_STYLES, victory: VICTORY_EFFECTS,
-    sound: SOUND_PACKS, title: TITLES, plate: NAMEPLATES
+    sound: SOUND_PACKS, title: TITLES, plate: NAMEPLATES,
+    icon: APP_ICONS
   };
   // shared:  one item for the whole court, so equipping sets it for both sides.
   // mastery: false for slots with nothing to put a gold trim on.
@@ -257,7 +282,8 @@ const GlitchCosmetics = (function () {
     victory:   { label: "VICTORY",        noun: "VICTORY EFFECT" },
     sound:     { label: "SOUND PACKS",    noun: "SOUND PACK", mastery: false },
     title:     { label: "TITLES",         noun: "TITLE", mastery: false, shuffle: false },
-    plate:     { label: "NAMEPLATES",     noun: "NAMEPLATE", mastery: false, shuffle: false }
+    plate:     { label: "NAMEPLATES",     noun: "NAMEPLATE", mastery: false, shuffle: false },
+    icon:      { label: "APP ICONS",      noun: "APP ICON", shared: true, mastery: false, shuffle: false }
   };
   if (typeof window !== "undefined" && window.GLITCH_PONG_STANDALONE) {
     // In place: the lists above are also used directly.
@@ -265,8 +291,11 @@ const GlitchCosmetics = (function () {
       const list = CATALOG[slot];
       for (let i = list.length - 1; i >= 0; i--) if (list[i].arcade) list.splice(i, 1);
     });
+    APP_SLOTS.forEach(slot => SLOTS.push(slot));
   }
-  SLOTS.forEach(slot => CATALOG[slot].forEach(it => { it.slot = slot; }));
+  // Every list, the app-only ones too: the website still has to know an app icon
+  // when it meets one in a save that came from the phone.
+  Object.keys(CATALOG).forEach(slot => CATALOG[slot].forEach(it => { it.slot = slot; }));
 
   // Matching sets. Equip every piece on one side and that side gets the bonus.
   const SETS = [
@@ -4102,6 +4131,712 @@ const GlitchCosmetics = (function () {
     }
   }
 
+  // ═══ App icons ═══════════════════════════════════════════════════════════
+  // The iPhone app's Home Screen icons. Every one is drawn on a 1024 × 1024 square,
+  // the size Xcode wants. scripts/make-app-icons.mjs runs these functions and writes
+  // the picture files into the app's asset catalog, so a Store card and the icon on
+  // the Home Screen are the same drawing. Nothing here moves: an icon is a still.
+  //
+  // Always draw at full size (drawAppIcon's context is 1024 units square) and scale
+  // the finished picture down: a glow's blur does not shrink with the canvas scale.
+  const IC = 1024;
+  const ICON_SLANT = 0.28;      // the G leans: this much sideways for each unit of height
+  const ICON_G_MID = 505;       // the height its lean pivots on
+  const ICON_G_WIDTH = 96;      // its stroke
+
+  // The G's centre line before it leans. Corners are curves, sampled into points.
+  const ICON_G = (function () {
+    const pts = [[770, 335]];
+    const line = (x, y) => pts.push([x, y]);
+    const corner = (cx, cy, x, y) => {
+      const [x0, y0] = pts[pts.length - 1];
+      for (let i = 1; i <= 8; i++) {
+        const k = i / 8, a = (1 - k) * (1 - k), b = 2 * (1 - k) * k, c = k * k;
+        pts.push([a * x0 + b * cx + c * x, a * y0 + b * cy + c * y]);
+      }
+    };
+    line(360, 335); corner(281, 335, 281, 414);
+    line(281, 596); corner(281, 675, 360, 675);
+    line(601, 675); corner(680, 675, 680, 596);
+    line(680, 505); line(500, 505);
+    return pts;
+  })();
+  const ICON_G_CX = 501;        // the middle of the letter, side to side, before it leans
+  // Where its straight runs meet, for the blueprint's markers.
+  const ICON_G_NODES = [[770, 335], [281, 335], [281, 675], [680, 675], [680, 505], [500, 505]];
+
+  // Strokes the G. `at` places it: (x, y) is where its middle goes, `s` its size
+  // (1 nearly fills the icon), `r` a turn in radians, `cap` the ends of the stroke.
+  function iconG(ctx, style, width, at) {
+    const a = at || {};
+    ctx.save();
+    ctx.translate(a.x === undefined ? 512 : a.x, a.y === undefined ? ICON_G_MID : a.y);
+    if (a.r) ctx.rotate(a.r);
+    ctx.scale(a.s || 1, a.s || 1);
+    ctx.transform(1, 0, -ICON_SLANT, 1, 0, 0);
+    ctx.beginPath();
+    ICON_G.forEach(([x, y], i) => {
+      if (i) ctx.lineTo(x - ICON_G_CX, y - ICON_G_MID); else ctx.moveTo(x - ICON_G_CX, y - ICON_G_MID);
+    });
+    ctx.strokeStyle = style;
+    ctx.lineWidth = width || ICON_G_WIDTH;
+    ctx.lineCap = a.cap || "butt";
+    ctx.lineJoin = "round";
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // A top-to-bottom gradient for the G's own stroke. It is measured in the letter's
+  // own space, so it follows the letter wherever iconG() puts it.
+  function iconGTone(ctx, stops) {
+    const g = ctx.createLinearGradient(0, -218, 0, 218);
+    stops.forEach(([k, c]) => g.addColorStop(k, c));
+    return g;
+  }
+
+  // How far a point is from the centre line of the full-size G in the middle of the icon.
+  function iconGDist(px, py) {
+    const x = px - 512 + ICON_G_CX + ICON_SLANT * (py - ICON_G_MID);
+    let best = 1e9;
+    for (let i = 1; i < ICON_G.length; i++) {
+      const ax = ICON_G[i - 1][0], ay = ICON_G[i - 1][1];
+      const dx = ICON_G[i][0] - ax, dy = ICON_G[i][1] - ay;
+      const k = Math.max(0, Math.min(1, ((x - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, Math.hypot(x - ax - dx * k, py - ay - dy * k));
+    }
+    return best;
+  }
+
+  function iconRR(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function iconFill(ctx, style) { ctx.fillStyle = style; ctx.fillRect(0, 0, IC, IC); }
+  function iconRadial(ctx, x, y, r, stops) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    stops.forEach(([k, c]) => g.addColorStop(k, c));
+    return g;
+  }
+  function iconLinear(ctx, x0, y0, x1, y1, stops) {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    stops.forEach(([k, c]) => g.addColorStop(k, c));
+    return g;
+  }
+  function iconGrid(ctx, step, style, width) {
+    ctx.strokeStyle = style;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    for (let v = step; v < IC; v += step) { ctx.moveTo(v, 0); ctx.lineTo(v, IC); ctx.moveTo(0, v); ctx.lineTo(IC, v); }
+    ctx.stroke();
+  }
+  function iconSparkle(ctx, x, y, r) {
+    ctx.save();
+    ctx.shadowColor = "rgba(255,244,200,0.95)";
+    ctx.shadowBlur = r * 0.8;
+    ctx.fillStyle = "#fffdf2";
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * TAU - Math.PI / 2, d = i % 2 ? r * 0.16 : r;
+      if (i) ctx.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d); else ctx.moveTo(x + Math.cos(a) * d, y + Math.sin(a) * d);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const ICON_CYAN = "rgb(126,244,255)";
+  const ICON_MAGENTA = "rgb(255,62,224)";
+  const ICON_GOLD = [[0, "#fff8cf"], [0.35, "#ffd766"], [0.7, "#d9a016"], [1, "#8f6400"]];
+
+  // The standard icon is a picture file (assets/app_icon.png, the same art as the
+  // app's own icon). This drawing stands in for it until the picture has loaded.
+  function iconNeon(ctx) {
+    const pair = (dx) => {
+      iconG(ctx, ICON_MAGENTA, ICON_G_WIDTH, { x: 530 + dx, y: ICON_G_MID + 8 });
+      iconG(ctx, ICON_CYAN, ICON_G_WIDTH, { x: 512 + dx });
+    };
+    iconFill(ctx, "#03040a");
+    ctx.save();
+    ctx.shadowColor = "rgba(80,230,255,0.55)";
+    ctx.shadowBlur = 36;
+    pair(0);
+    ctx.restore();
+    // Slices of the letter knocked sideways.
+    [[356, 22, 40], [452, 16, -34], [548, 30, 52], [640, 14, -26]].forEach(([y, h, dx]) => {
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, y, IC, h); ctx.clip();
+      iconFill(ctx, "#03040a");
+      pair(dx);
+      ctx.restore();
+    });
+    // Loose fragments off both sides.
+    [[150, 486, 64, 16, ICON_CYAN], [196, 706, 60, 12, ICON_CYAN], [262, 706, 44, 12, ICON_CYAN],
+     [812, 350, 56, 22, ICON_MAGENTA], [816, 452, 30, 14, ICON_MAGENTA], [744, 596, 54, 22, ICON_MAGENTA],
+     [744, 408, 40, 12, "rgb(235,250,255)"]]
+      .forEach(([x, y, w, h, c]) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); });
+  }
+
+  function iconDeadChannel(ctx) {
+    const cell = 16, n = IC / cell;
+    for (let gy = 0; gy < n; gy++) {
+      for (let gx = 0; gx < n; gx++) {
+        const v = hash(gx * 12.9898 + gy * 78.233 + 4.1);
+        const g = Math.round(26 + v * v * 170);
+        ctx.fillStyle = `rgb(${g},${g},${Math.min(255, g + 6)})`;
+        ctx.fillRect(gx * cell, gy * cell, cell, cell);
+      }
+    }
+    iconG(ctx, "rgba(6,8,12,0.9)", ICON_G_WIDTH + 26);
+    iconG(ctx, "rgb(226,231,236)", ICON_G_WIDTH);
+    // Snow over the letter too, a roll bar, and scanlines.
+    for (let gy = 0; gy < n; gy++) {
+      for (let gx = 0; gx < n; gx++) {
+        const v = hash(gx * 3.71 + gy * 41.3 + 9.7);
+        if (v > 0.8) { ctx.fillStyle = `rgba(0,0,0,${0.18 + (v - 0.8) * 1.6})`; ctx.fillRect(gx * cell, gy * cell, cell, cell); }
+      }
+    }
+    ctx.fillStyle = "rgba(255,255,255,0.07)";
+    ctx.fillRect(0, 590, IC, 120);
+    ctx.fillStyle = "rgba(0,0,0,0.16)";
+    for (let y = 0; y < IC; y += 8) ctx.fillRect(0, y, IC, 3);
+    // Stuck pixels.
+    [[176, 208, "#00f6ff"], [832, 272, "#ff2bd6"], [704, 816, "#39ff6a"], [240, 784, "#ffe14a"], [560, 144, "#ff2bd6"]]
+      .forEach(([x, y, c]) => { ctx.fillStyle = c; ctx.fillRect(x, y, 32, 32); });
+    iconFill(ctx, iconRadial(ctx, 512, 512, 760, [[0.45, "rgba(0,0,0,0)"], [1, "rgba(0,0,0,0.6)"]]));
+  }
+
+  function iconClassicGrid(ctx) {
+    iconFill(ctx, iconRadial(ctx, 512, 512, 760, [[0, "#0a1326"], [1, "#03050c"]]));
+    iconGrid(ctx, 64, "rgba(103,239,255,0.10)", 2);
+    ctx.fillStyle = "rgba(200,240,255,0.32)";
+    for (let y = 40; y < IC; y += 96) ctx.fillRect(506, y, 12, 52);
+    const paddle = (x, y, rgb) => {
+      ctx.save();
+      ctx.shadowColor = `rgba(${rgb},0.9)`;
+      ctx.shadowBlur = 70;
+      ctx.fillStyle = `rgb(${rgb})`;
+      iconRR(ctx, x, y, 64, 300, 16);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "rgba(255,255,255,0.55)";
+      iconRR(ctx, x + 12, y + 16, 14, 268, 7);
+      ctx.fill();
+      ctx.restore();
+    };
+    paddle(132, 300, "0,217,255");
+    paddle(828, 452, "255,79,216");
+    // The ball, on its way over from the left paddle.
+    for (let i = 5; i >= 1; i--) {
+      ctx.fillStyle = `rgba(0,217,255,${0.42 - i * 0.07})`;
+      ctx.beginPath(); ctx.arc(640 - i * 62, 500 - i * 20, 40 - i * 4.5, 0, TAU); ctx.fill();
+    }
+    ctx.save();
+    ctx.shadowColor = "rgba(160,245,255,0.95)";
+    ctx.shadowBlur = 60;
+    ctx.fillStyle = "#f4feff";
+    ctx.beginPath(); ctx.arc(640, 500, 44, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+
+  function iconMainframe(ctx) {
+    iconFill(ctx, iconRadial(ctx, 512, 512, 760, [[0, "#04180b"], [1, "#000302"]]));
+    ctx.save();
+    ctx.shadowColor = "rgba(0,255,110,0.9)";
+    ctx.shadowBlur = 70;
+    iconG(ctx, "rgba(0,255,110,0.3)", ICON_G_WIDTH + 30);
+    ctx.restore();
+    // Columns of made-up glyphs, three dots by five. The ones on the letter are lit.
+    const cols = 26, cell = IC / cols, pitch = cell / 5.3, dot = pitch * 0.76, lap = cols * 1.6;
+    for (let c = 0; c < cols; c++) {
+      const head = hash(c * 7.31 + 2.2) * lap;          // how far down this column's stream has run
+      const len = 6 + hash(c * 3.17 + 5.5) * 14;
+      for (let r = 0; r < cols; r++) {
+        const cx = (c + 0.5) * cell, cy = (r + 0.5) * cell;
+        const back = (head - r + lap * 2) % lap;         // rows behind the head of the stream
+        const fade = back < len ? 1 - back / len : 0;
+        const lit = iconGDist(cx, cy) < ICON_G_WIDTH / 2 + 4;
+        if (!lit && fade <= 0.02) continue;
+        ctx.fillStyle = lit ? (hash(c * 5.1 + r * 9.3) > 0.7 ? "rgb(235,255,240)" : "rgb(120,255,160)")
+          : `rgba(0,${Math.round(150 + 105 * fade)},70,${0.16 + 0.5 * fade})`;
+        let bits = Math.floor(hash(c * 17.3 + r * 29.1 + 0.7) * 32768);
+        if (lit) bits |= Math.floor(hash(c * 31.7 + r * 11.9 + 3.3) * 32768);   // denser, so the letter holds together when small
+        for (let b = 0; b < 15; b++) {
+          if (!((bits >> b) & 1)) continue;
+          ctx.fillRect(cx - pitch * 1.5 + (b % 3) * pitch + (pitch - dot) / 2,
+                       cy - pitch * 2.5 + Math.floor(b / 3) * pitch + (pitch - dot) / 2, dot, dot);
+        }
+      }
+    }
+  }
+
+  function iconConstruct(ctx) {
+    iconFill(ctx, iconLinear(ctx, 0, 0, IC, IC, [[0, "#13408f"], [1, "#081c4d"]]));
+    const grids = () => { iconGrid(ctx, 32, "rgba(255,255,255,0.06)", 1.5); iconGrid(ctx, 128, "rgba(255,255,255,0.15)", 2.5); };
+    grids();
+    iconG(ctx, "#f2f7ff", ICON_G_WIDTH + 12);
+    iconG(ctx, "#0f3582", ICON_G_WIDTH - 2);
+    grids();
+    // The centre line, dashed, and a marker where its runs meet.
+    ctx.save();
+    ctx.setLineDash([22, 16]);
+    iconG(ctx, "rgba(242,247,255,0.7)", 4);
+    ctx.restore();
+    ICON_G_NODES.forEach(([x, y]) => {
+      ctx.fillStyle = "#0f3582";
+      ctx.strokeStyle = "#f2f7ff";
+      ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(512 + (x - ICON_G_CX) - ICON_SLANT * (y - ICON_G_MID), y, 13, 0, TAU); ctx.fill(); ctx.stroke();
+    });
+    // Dimension lines under and beside it.
+    ctx.strokeStyle = "rgba(242,247,255,0.85)";
+    ctx.fillStyle = "rgba(242,247,255,0.85)";
+    ctx.lineWidth = 4;
+    const dim = (x0, y0, x1, y1) => {
+      const a = Math.atan2(y1 - y0, x1 - x0), nx = Math.cos(a + Math.PI / 2) * 20, ny = Math.sin(a + Math.PI / 2) * 20;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+      ctx.moveTo(x0 - nx, y0 - ny); ctx.lineTo(x0 + nx, y0 + ny);
+      ctx.moveTo(x1 - nx, y1 - ny); ctx.lineTo(x1 + nx, y1 + ny);
+      ctx.stroke();
+      [[x0, y0, a], [x1, y1, a + Math.PI]].forEach(([x, y, d]) => {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + Math.cos(d + 0.42) * 30, y + Math.sin(d + 0.42) * 30);
+        ctx.lineTo(x + Math.cos(d - 0.42) * 30, y + Math.sin(d - 0.42) * 30);
+        ctx.closePath();
+        ctx.fill();
+      });
+    };
+    dim(186, 806, 818, 806);
+    dim(900, 287, 900, 723);
+    // Registration marks in the corners.
+    [[112, 112], [912, 112], [112, 912], [912, 912]].forEach(([x, y]) => {
+      ctx.beginPath(); ctx.moveTo(x - 26, y); ctx.lineTo(x + 26, y); ctx.moveTo(x, y - 26); ctx.lineTo(x, y + 26); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, y, 14, 0, TAU); ctx.stroke();
+    });
+  }
+
+  function iconHighScore(ctx) {
+    iconFill(ctx, iconRadial(ctx, 512, 512, 760, [[0, "#4a0e22"], [0.7, "#1c0610"], [1, "#0a0206"]]));
+    // The marquee's frame and its bulbs, every other one lit.
+    iconRR(ctx, 104, 104, 816, 816, 110);
+    ctx.strokeStyle = "#2a0a14"; ctx.lineWidth = 86; ctx.stroke();
+    ctx.strokeStyle = "rgba(255,209,102,0.25)"; ctx.lineWidth = 4; ctx.stroke();
+    const n = 8, lo = 124, hi = 900, step = (hi - lo) / n;
+    let count = 0;
+    const bulb = (x, y) => {
+      const lit = count++ % 2 === 0;
+      ctx.save();
+      if (lit) { ctx.shadowColor = "rgba(255,196,70,0.95)"; ctx.shadowBlur = 46; }
+      ctx.fillStyle = lit ? iconRadial(ctx, x - 6, y - 6, 30, [[0, "#fffdf0"], [0.6, "#ffe08a"], [1, "#ffb21e"]]) : "#6e4a12";
+      ctx.beginPath(); ctx.arc(x, y, 27, 0, TAU); ctx.fill();
+      ctx.restore();
+    };
+    for (let i = 0; i < n; i++) bulb(lo + i * step, lo);
+    for (let i = 0; i < n; i++) bulb(hi, lo + i * step);
+    for (let i = 0; i < n; i++) bulb(hi - i * step, hi);
+    for (let i = 0; i < n; i++) bulb(lo, hi - i * step);
+    // The letter: a yellow face on a deep red block.
+    for (let d = 28; d >= 4; d -= 2) iconG(ctx, "#7c0d22", ICON_G_WIDTH, { s: 0.74, x: 512 + d, y: 512 + d });
+    iconG(ctx, iconGTone(ctx, [[0, "#fff8c2"], [0.5, "#ffd23c"], [1, "#ff9d00"]]), ICON_G_WIDTH, { s: 0.74, y: 512 });
+    iconG(ctx, "rgba(255,255,255,0.7)", 10, { s: 0.74, x: 506, y: 490 });
+  }
+
+  function iconMixtape(ctx) {
+    iconFill(ctx, iconLinear(ctx, 0, 0, IC, IC, [[0, "#3a1670"], [1, "#0c5563"]]));
+    ctx.strokeStyle = "rgba(255,255,255,0.05)";
+    ctx.lineWidth = 26;
+    ctx.beginPath();
+    for (let d = -IC; d < IC; d += 96) { ctx.moveTo(d, IC); ctx.lineTo(d + IC, 0); }
+    ctx.stroke();
+    // The shell and its screws.
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,0.6)";
+    ctx.shadowBlur = 50;
+    ctx.shadowOffsetY = 18;
+    iconRR(ctx, 92, 212, 840, 600, 48);
+    ctx.fillStyle = "#1b1d26";
+    ctx.fill();
+    ctx.restore();
+    iconRR(ctx, 92, 212, 840, 600, 48);
+    ctx.strokeStyle = "#454b5c"; ctx.lineWidth = 8; ctx.stroke();
+    [[132, 252], [892, 252], [132, 772], [892, 772]].forEach(([x, y]) => {
+      ctx.fillStyle = "#6c7388";
+      ctx.beginPath(); ctx.arc(x, y, 15, 0, TAU); ctx.fill();
+      ctx.strokeStyle = "#1b1d26"; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(x - 9, y - 9); ctx.lineTo(x + 9, y + 9); ctx.stroke();
+    });
+    // The label, striped along the bottom, with the letter written on by hand.
+    iconRR(ctx, 150, 256, 724, 392, 22);
+    ctx.fillStyle = "#f6ecd4";
+    ctx.fill();
+    [["#ff4fd8", 596], ["#ffd166", 610], ["#00d9ff", 624]].forEach(([c, y]) => { ctx.fillStyle = c; ctx.fillRect(150, y, 724, 10); });
+    iconG(ctx, "#d81b84", ICON_G_WIDTH + 14, { x: 512, y: 356, s: 0.36, r: -0.06, cap: "round" });
+    // The window and the two reels, the left one fuller.
+    iconRR(ctx, 292, 462, 440, 116, 58);
+    ctx.fillStyle = "#0c0e14";
+    ctx.fill();
+    ctx.strokeStyle = "#454b5c"; ctx.lineWidth = 6; ctx.stroke();
+    [[372, 520, 52], [652, 520, 40]].forEach(([x, y, tape]) => {
+      ctx.fillStyle = "#3a2618";
+      ctx.beginPath(); ctx.arc(x, y, tape, 0, TAU); ctx.fill();
+      ctx.fillStyle = "#eceef4";
+      ctx.beginPath(); ctx.arc(x, y, 30, 0, TAU); ctx.fill();
+      ctx.fillStyle = "#0c0e14";
+      for (let i = 0; i < 6; i++) {
+        const a = (i * TAU) / 6 + 0.3;
+        ctx.beginPath(); ctx.arc(x + Math.cos(a) * 19, y + Math.sin(a) * 19, 5.5, 0, TAU); ctx.fill();
+      }
+      ctx.beginPath(); ctx.arc(x, y, 9, 0, TAU); ctx.fill();
+    });
+    // The opening along the bottom edge.
+    ctx.beginPath();
+    ctx.moveTo(296, 812); ctx.lineTo(336, 690); ctx.lineTo(688, 690); ctx.lineTo(728, 812);
+    ctx.closePath();
+    ctx.fillStyle = "#12141b";
+    ctx.fill();
+    ctx.strokeStyle = "#454b5c"; ctx.lineWidth = 6; ctx.stroke();
+    ctx.fillStyle = "#454b5c";
+    [[400, 760], [624, 760]].forEach(([x, y]) => { ctx.beginPath(); ctx.arc(x, y, 16, 0, TAU); ctx.fill(); });
+    ctx.fillRect(480, 748, 64, 24);
+  }
+
+  function iconCritical(ctx) {
+    iconFill(ctx, iconRadial(ctx, 512, 540, 780, [[0, "#ffc247"], [0.3, "#ff8518"], [0.62, "#dc2c1c"], [1, "#3d0408"]]));
+    // Cracks spreading out from the letter.
+    const crack = (x, y, a, n, w, seed) => {
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (let i = 0; i < n; i++) {
+        const na = a + (hash(seed + i * 3.7) - 0.5) * 1.3, len = 38 + hash(seed + i * 5.3) * 46;
+        const nx = x + Math.cos(na) * len, ny = y + Math.sin(na) * len;
+        ctx.strokeStyle = "#2c0306";
+        ctx.lineWidth = Math.max(2, w * (1 - i / n));
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(nx, ny); ctx.stroke();
+        if (i === Math.floor(n / 2) && w > 8) crack(nx, ny, na + (hash(seed + 9) > 0.5 ? 0.9 : -0.9), Math.floor(n / 2), w * 0.55, seed + 31);
+        x = nx; y = ny;
+      }
+    };
+    [[330, 300, -2.2, 7, 16], [790, 300, -0.7, 7, 16], [210, 560, 2.9, 6, 14], [300, 720, 2.2, 7, 16],
+     [720, 700, 0.8, 8, 18], [820, 520, 0.1, 5, 12], [520, 260, -1.5, 5, 12], [500, 740, 1.6, 5, 12]]
+      .forEach(([x, y, a, n, w], i) => crack(x, y, a, n, w, (i + 1) * 17.3));
+    // The letter, white-hot.
+    ctx.save();
+    ctx.shadowColor = "rgba(255,246,190,1)";
+    ctx.shadowBlur = 70;
+    iconG(ctx, "rgba(255,214,110,0.9)", ICON_G_WIDTH + 22);
+    ctx.restore();
+    iconG(ctx, "#fffef4", ICON_G_WIDTH);
+    // Hairline cracks across it.
+    [[640, 318, 1.25], [300, 470, -0.3], [470, 692, 1.2], [690, 590, -0.5]].forEach(([x, y, a], i) => {
+      ctx.strokeStyle = "#a3230c";
+      ctx.lineWidth = 6;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      for (let k = -3; k <= 3; k++) {
+        const px = x + Math.cos(a) * k * 22 + (hash(i * 7 + k + 40) - 0.5) * 20;
+        const py = y + Math.sin(a) * k * 22 + (hash(i * 11 + k + 80) - 0.5) * 20;
+        if (k === -3) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    });
+    // Embers.
+    for (let i = 0; i < 46; i++) {
+      const s = 8 + hash(i * 2.9) * 18;
+      ctx.fillStyle = `rgba(255,${Math.round(190 + hash(i * 4.1) * 65)},${Math.round(80 + hash(i * 6.7) * 120)},${0.5 + hash(i * 8.3) * 0.5})`;
+      ctx.fillRect(40 + hash(i * 1.3 + 0.5) * 944, 40 + hash(i * 9.1 + 0.2) * 944, s, s);
+    }
+    iconFill(ctx, iconRadial(ctx, 512, 512, 760, [[0.55, "rgba(0,0,0,0)"], [1, "rgba(30,0,0,0.55)"]]));
+  }
+
+  function iconEye(ctx) {
+    const cx = 512, cy = 512;
+    iconFill(ctx, "#0b0207");
+    iconFill(ctx, iconRadial(ctx, cx, cy, 640, [[0, "rgba(255,40,70,0.5)"], [0.7, "rgba(120,0,30,0.22)"], [1, "rgba(0,0,0,0)"]]));
+    const lids = () => {
+      ctx.beginPath();
+      ctx.moveTo(84, cy);
+      ctx.quadraticCurveTo(cx, 96, 940, cy);
+      ctx.quadraticCurveTo(cx, 928, 84, cy);
+      ctx.closePath();
+    };
+    ctx.save();
+    ctx.shadowColor = "rgba(255,50,90,0.95)";
+    ctx.shadowBlur = 80;
+    lids();
+    ctx.fillStyle = "#ffd9df";
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    lids();
+    ctx.clip();
+    iconFill(ctx, iconRadial(ctx, cx, cy, 470, [[0, "#fffafa"], [0.55, "#ffc7d0"], [1, "#d9506a"]]));
+    // The iris and its spokes.
+    ctx.fillStyle = iconRadial(ctx, cx, cy, 232, [[0, "#ff7a3c"], [0.55, "#f0213f"], [1, "#7a0020"]]);
+    ctx.beginPath(); ctx.arc(cx, cy, 232, 0, TAU); ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.lineCap = "butt";
+    for (let i = 0; i < 64; i++) {
+      const a = (i / 64) * TAU + hash(i) * 0.05, far = 190 + hash(i * 7.3) * 36;
+      ctx.strokeStyle = `rgba(${i % 2 ? "255,190,120" : "90,0,20"},${0.25 + hash(i * 3.1) * 0.35})`;
+      ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * 118, cy + Math.sin(a) * 118); ctx.lineTo(cx + Math.cos(a) * far, cy + Math.sin(a) * far); ctx.stroke();
+    }
+    ctx.strokeStyle = "rgba(60,0,14,0.9)";
+    ctx.lineWidth = 12;
+    ctx.beginPath(); ctx.arc(cx, cy, 232, 0, TAU); ctx.stroke();
+    ctx.fillStyle = "#0a0006";
+    ctx.beginPath(); ctx.arc(cx, cy, 124, 0, TAU); ctx.fill();
+    // The upper lid's shadow.
+    iconFill(ctx, iconLinear(ctx, 0, 96, 0, 520, [[0, "rgba(40,0,10,0.7)"], [1, "rgba(40,0,10,0)"]]));
+    ctx.restore();
+    // What it is looking at, and the light in it.
+    ctx.save();
+    ctx.shadowColor = "rgba(80,230,255,0.9)";
+    ctx.shadowBlur = 18;
+    iconG(ctx, ICON_CYAN, ICON_G_WIDTH, { x: cx + 2, y: cy + 6, s: 0.27 });
+    ctx.restore();
+    ctx.fillStyle = "rgba(255,255,255,0.92)";
+    ctx.beginPath(); ctx.arc(cx - 96, cy - 104, 36, 0, TAU); ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.6)";
+    ctx.beginPath(); ctx.arc(cx + 78, cy + 100, 14, 0, TAU); ctx.fill();
+    lids();
+    ctx.strokeStyle = "#ff3d63";
+    ctx.lineWidth = 16;
+    ctx.lineJoin = "round";
+    ctx.stroke();
+  }
+
+  function iconEventHorizon(ctx) {
+    const cx = 512, cy = 512, R = 262;
+    iconFill(ctx, "#020208");
+    iconFill(ctx, iconRadial(ctx, cx, cy, 620, [[0, "rgba(120,50,200,0.42)"], [0.6, "rgba(40,16,90,0.2)"], [1, "rgba(0,0,0,0)"]]));
+    // Stars, smeared along the pull.
+    ctx.lineCap = "round";
+    for (let i = 0; i < 110; i++) {
+      const a = hash(i * 3.3 + 1) * TAU, d = 330 + hash(i * 7.7 + 2) * 420;
+      const len = 6 + (1 - (d - 330) / 420) * 70 * hash(i * 1.9 + 3);
+      const x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
+      ctx.strokeStyle = `rgba(${hash(i + 0.5) > 0.5 ? "210,230,255" : "255,200,240"},${0.25 + hash(i * 5.1) * 0.6})`;
+      ctx.lineWidth = 2 + hash(i * 2.3) * 4;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a + 1.9) * len, y + Math.sin(a + 1.9) * len); ctx.stroke();
+    }
+    // The disk, bent into a G: a ring left open at the upper right, and a bar falling in.
+    const ring = (style, width) => {
+      ctx.strokeStyle = style;
+      ctx.lineWidth = width;
+      ctx.lineCap = "butt";
+      ctx.beginPath(); ctx.arc(cx, cy, R, -0.72, 0.02, true); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx + R + width / 2, cy); ctx.lineTo(cx + 70, cy); ctx.stroke();
+    };
+    ctx.save();
+    ctx.shadowColor = "rgba(190,80,255,0.95)";
+    ctx.shadowBlur = 90;
+    ring("rgba(170,70,255,0.55)", 118);
+    ctx.restore();
+    ring(iconLinear(ctx, cx - R, cy - R, cx + R, cy + R, [[0, "#fff6d2"], [0.45, "#ffb347"], [1, "#ff4fd8"]]), 86);
+    ctx.strokeStyle = "rgba(255,255,255,0.85)";
+    ctx.lineWidth = 9;
+    ctx.beginPath(); ctx.arc(cx, cy, R - 34, -0.72, 0.02, true); ctx.stroke();
+    // The hole, and the thin ring of light around it.
+    ctx.fillStyle = "#000";
+    ctx.beginPath(); ctx.arc(cx, cy, 158, 0, TAU); ctx.fill();
+    ctx.save();
+    ctx.shadowColor = "rgba(255,200,140,0.9)";
+    ctx.shadowBlur = 30;
+    ctx.strokeStyle = "rgba(255,226,190,0.95)";
+    ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.arc(cx, cy, 158, 0, TAU); ctx.stroke();
+    ctx.restore();
+  }
+
+  // A flame with a number on it, for the two Daily Glitch streak icons.
+  function iconFlame(ctx, tones, digits) {
+    const path = () => {
+      ctx.beginPath();
+      ctx.moveTo(748, 470);
+      ctx.bezierCurveTo(800, 580, 912, 640, 908, 780);
+      ctx.bezierCurveTo(904, 890, 830, 950, 742, 950);
+      ctx.bezierCurveTo(650, 950, 576, 890, 578, 790);
+      ctx.bezierCurveTo(580, 716, 628, 690, 650, 620);
+      ctx.bezierCurveTo(676, 660, 700, 668, 712, 640);
+      ctx.bezierCurveTo(730, 590, 724, 530, 748, 470);
+      ctx.closePath();
+    };
+    ctx.lineJoin = "round";
+    path();
+    ctx.strokeStyle = tones.rim; ctx.lineWidth = 44; ctx.stroke();
+    ctx.save();
+    ctx.shadowColor = tones.glow;
+    ctx.shadowBlur = 50;
+    path();
+    ctx.fillStyle = iconLinear(ctx, 0, 470, 0, 950, tones.fill);
+    ctx.fill();
+    ctx.restore();
+    // The number, drawn as strokes so it looks the same on every device.
+    const w = 86, h = 150, gap = 40;
+    const strokes = {
+      "7": (x, y) => { ctx.moveTo(x, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w * 0.36, y + h); },
+      "3": (x, y) => {
+        ctx.arc(x + w * 0.46, y + h * 0.26, h * 0.26, -2.5, Math.PI / 2);
+        ctx.arc(x + w * 0.46, y + h * 0.72, h * 0.28, -Math.PI / 2, 2.6);
+      },
+      "0": (x, y) => { ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, TAU); }
+    };
+    const text = String(digits);
+    let x = 744 - (text.length * w + (text.length - 1) * gap) / 2;
+    ctx.strokeStyle = tones.ink;
+    ctx.lineWidth = 32;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (const ch of text) {
+      if (strokes[ch]) { ctx.beginPath(); strokes[ch](x, 742); ctx.stroke(); }
+      x += w + gap;
+    }
+  }
+
+  function iconStreak(ctx) {
+    iconFill(ctx, iconRadial(ctx, 512, 512, 760, [[0, "#0b1730"], [1, "#03050c"]]));
+    iconGrid(ctx, 64, "rgba(103,239,255,0.07)", 2);
+    ctx.save();
+    ctx.shadowColor = "rgba(80,230,255,0.7)";
+    ctx.shadowBlur = 40;
+    iconG(ctx, ICON_MAGENTA, ICON_G_WIDTH, { x: 484, y: 427, s: 0.86 });
+    iconG(ctx, ICON_CYAN, ICON_G_WIDTH, { x: 470, y: 420, s: 0.86 });
+    ctx.restore();
+    iconFlame(ctx, { rim: "#03050c", glow: "rgba(255,140,40,0.9)", ink: "#2a0800", fill: [[0, "#ffe27a"], [0.45, "#ff8a1e"], [1, "#f0321e"]] }, "7");
+  }
+
+  function iconNoDaysOff(ctx) {
+    iconFill(ctx, iconRadial(ctx, 512, 512, 760, [[0, "#2a1c00"], [1, "#050300"]]));
+    iconGrid(ctx, 64, "rgba(255,209,102,0.07)", 2);
+    ctx.save();
+    ctx.shadowColor = "rgba(255,200,80,0.6)";
+    ctx.shadowBlur = 40;
+    iconG(ctx, "#6b4a00", ICON_G_WIDTH + 10, { x: 470, y: 420, s: 0.86 });
+    ctx.restore();
+    iconG(ctx, iconGTone(ctx, ICON_GOLD), ICON_G_WIDTH, { x: 470, y: 420, s: 0.86 });
+    iconFlame(ctx, { rim: "#050300", glow: "rgba(255,220,120,0.9)", ink: "#3a2500", fill: [[0, "#fffbe0"], [0.5, "#ffd166"], [1, "#c8900a"]] }, "30");
+  }
+
+  function iconGoldMaster(ctx) {
+    iconFill(ctx, "#000");
+    iconFill(ctx, iconRadial(ctx, 512, 500, 620, [[0, "rgba(120,86,0,0.55)"], [1, "rgba(0,0,0,0)"]]));
+    iconRR(ctx, 58, 58, 908, 908, 190);
+    ctx.strokeStyle = "rgba(217,160,22,0.55)"; ctx.lineWidth = 7; ctx.stroke();
+    iconG(ctx, "#5c4000", ICON_G_WIDTH + 14, { x: 518, y: ICON_G_MID + 8 });
+    iconG(ctx, iconGTone(ctx, ICON_GOLD), ICON_G_WIDTH);
+    // A bevel along the top of every run, and a band of shine across the letter.
+    iconG(ctx, "rgba(255,255,240,0.55)", 12, { x: 503, y: ICON_G_MID - 30 });
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(470, 0); ctx.lineTo(600, 0); ctx.lineTo(200, IC); ctx.lineTo(70, IC);
+    ctx.closePath();
+    ctx.clip();
+    iconG(ctx, "rgba(255,255,255,0.5)", ICON_G_WIDTH);
+    ctx.restore();
+    [[800, 296, 52], [246, 700, 32], [728, 524, 24]].forEach(([x, y, r]) => iconSparkle(ctx, x, y, r));
+  }
+
+  // What a game shows where a picture failed to load.
+  function iconMissingTexture(ctx) {
+    const n = 4, cell = IC / n;
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        ctx.fillStyle = (x + y) % 2 ? "#000000" : "#ff00dc";
+        ctx.fillRect(x * cell, y * cell, cell, cell);
+      }
+    }
+  }
+
+  function iconStealth(ctx) {
+    iconFill(ctx, "#040506");
+    iconG(ctx, "#1b212b", ICON_G_WIDTH, { x: 509, y: ICON_G_MID - 4 });
+    iconG(ctx, "#0b0e13", ICON_G_WIDTH);
+  }
+
+  const ICON_ART = {
+    default: iconNeon, deadchannel: iconDeadChannel, classicgrid: iconClassicGrid, mainframe: iconMainframe,
+    construct: iconConstruct, highscore: iconHighScore, mixtape: iconMixtape, streak: iconStreak,
+    critical: iconCritical, eye: iconEye, eventhorizon: iconEventHorizon, nodaysoff: iconNoDaysOff,
+    goldmaster: iconGoldMaster, missingtexture: iconMissingTexture, stealth: iconStealth
+  };
+
+  // Draws an icon over the whole of a 1024 × 1024 canvas (APP_ICON_SIZE). `o.img` is
+  // the standard icon's picture, once it has loaded. Returns false for an id it
+  // doesn't know.
+  function drawAppIcon(ctx, id, o) {
+    const art = ICON_ART[id];
+    if (!art) return false;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, IC, IC);
+    ctx.clip();
+    if (id === "default" && o && o.img) ctx.drawImage(o.img, 0, 0, IC, IC);
+    else art(ctx);
+    ctx.restore();
+    return true;
+  }
+
+  // The same icon as a small canvas, `px` pixels square, drawn once and kept: an
+  // icon is far too much drawing to repeat on every frame of a Store card.
+  const iconCache = new Map();
+  function appIconCanvas(id, px, o) {
+    if (typeof document === "undefined" || !ICON_ART[id]) return null;
+    const size = Math.max(16, Math.min(IC, Math.round(px) || 0));
+    const k = `${id}:${size}:${id === "default" && o && o.img ? 1 : 0}`;
+    if (iconCache.has(k)) return iconCache.get(k);
+    const blank = (n) => { const c = document.createElement("canvas"); c.width = c.height = n; return c; };
+    let pic = blank(IC);
+    drawAppIcon(pic.getContext("2d"), id, o);
+    // Halve it until it is close, then one last step. One big shrink leaves the
+    // fine detail (static, falling code) speckled.
+    const shrink = (to) => {
+      const next = blank(to);
+      const nctx = next.getContext("2d");
+      nctx.imageSmoothingEnabled = true;
+      nctx.imageSmoothingQuality = "high";
+      nctx.drawImage(pic, 0, 0, to, to);
+      pic = next;
+    };
+    while (pic.width / 2 >= size && pic.width > 32) shrink(pic.width / 2);
+    if (pic.width !== size) shrink(size);
+    if (iconCache.size > 60) iconCache.clear();
+    iconCache.set(k, pic);
+    return pic;
+  }
+
+  // An icon the way the Home Screen shows it: `size` across, corners rounded, with
+  // its top-left corner at (x, y). Returns false for an id it doesn't know.
+  function drawAppIconTile(ctx, id, x, y, size, o) {
+    if (!ICON_ART[id]) return false;
+    const dpr = (o && o.dpr) || 1;
+    const pic = appIconCanvas(id, size * dpr, o);
+    ctx.save();
+    iconRR(ctx, x, y, size, size, size * 0.2237);
+    ctx.clip();
+    if (pic) ctx.drawImage(pic, x, y, size, size);
+    else {
+      // No page to make a canvas on (a test): draw it straight in.
+      ctx.translate(x, y);
+      ctx.scale(size / IC, size / IC);
+      drawAppIcon(ctx, id, o);
+    }
+    ctx.restore();
+    ctx.save();
+    iconRR(ctx, x + 0.5, y + 0.5, size - 1, size - 1, size * 0.2237);
+    ctx.strokeStyle = "rgba(255,255,255,0.16)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+    return true;
+  }
+
   // ═══ Sound packs ═════════════════════════════════════════════════════════
   // Synthesised with Web Audio, so a pack needs no sound files.
   // playSound(audioContext, packId, "hit" | "score", { charge, n, volume })
@@ -4220,9 +4955,9 @@ const GlitchCosmetics = (function () {
   load();
 
   return {
-    RARITY, ARENA_NAMES, SLOTS, SLOT_INFO, CATALOG, SETS, MASTERY_WINS,
+    RARITY, ARENA_NAMES, SLOTS, APP_SLOTS, SLOT_INFO, CATALOG, SETS, MASTERY_WINS,
     PADDLE_SKINS, BALL_TRAILS, BALL_SKINS, HIT_EFFECTS, SCORE_EFFECTS, DASH_EFFECTS, TELEPORT_EFFECTS,
-    NET_STYLES, SCORE_DISPLAYS, COUNTDOWN_STYLES, VICTORY_EFFECTS, SOUND_PACKS, TITLES, NAMEPLATES,
+    NET_STYLES, SCORE_DISPLAYS, COUNTDOWN_STYLES, VICTORY_EFFECTS, SOUND_PACKS, TITLES, NAMEPLATES, APP_ICONS,
     find, progressFor, isUnlocked, syncUnlocks,
     getEquipped, getSaved, equip, isNew, markSeen, countNew,
     setContext, refreshContext,
@@ -4233,6 +4968,7 @@ const GlitchCosmetics = (function () {
     card, cleanCard, titleText,
     drawPaddleSkin, drawBallTrail, drawBallSkin, drawDash, createFX,
     drawNet, drawScoreboard, drawCountdown, drawNameplate, drawSetBonus, playSound,
+    APP_ICON_SIZE: IC, drawAppIcon, appIconCanvas, drawAppIconTile,
     load, save, sanitize
   };
 })();
