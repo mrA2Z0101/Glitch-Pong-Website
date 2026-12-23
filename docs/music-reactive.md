@@ -227,6 +227,14 @@ because the camera zooms in as Heat rises and would push the walls out of view).
   aside for battery saver, the BEAT PULSE switch, screen effects at 0% and 50%,
   reduced motion and pause. It followed the stand-in clock with music off and
   BEAT DROP's own clock there.
+- **In the iPhone simulator**, with the app as Xcode builds it (Xcode 27.3,
+  iPhone 17, iOS 27.2). A check copy of the app played each arena by itself for
+  ten seconds at Critical Heat while the screen was recorded. All twenty
+  arenas reached a match, drew 59 to 60 frames a second and reported no script
+  errors. The music was a real audio element in the app's own web view: the
+  song's position advanced at real time and the pulse followed it. Each
+  arena's accent was seen to come up on the beat and fall away again, in
+  frames 80 ms apart. The check copy had Game Center and haptics switched off.
 
 ## Not tested
 
@@ -249,16 +257,22 @@ because the camera zooms in as Heat rises and would push the walls out of view).
 - **Bar starts on real tracks.** There is nothing to compare them with. A
   wrong one moves the stronger pulse to another beat of the bar; the beat
   itself is unaffected.
-- **Safari and a real iPhone.** The browser checks ran in Chromium.
+- **A real iPhone, and the website in Safari.** The app was checked in the
+  iPhone simulator, which draws with the Mac's processor and graphics. How
+  fast it runs on a phone, and what it does to the battery, were not measured.
+  The website was not opened in Safari.
 - **Bluetooth headphones.** They delay sound by 0.1 to 0.3 seconds and the game
   can't measure that, so the pulse will run ahead of what you hear.
 - **Whether the strengths look right.** `MUSIC_LOOK` and each accent's numbers
-  are a first guess from still pictures. Nobody has watched an accent move.
+  are a first guess from still pictures and from simulator recordings read
+  frame by frame. Nobody has watched them at full speed with the sound on.
   The quietest on a phone are COOLANT LEAK, ROOFTOP, TILT and KERNEL PANIC
   (each changes about 1% of the screen or less on a beat); the loudest are
   PENALTY BOX and LAST TRAIN (most of the screen, but only by a few percent
   of brightness).
-- **The accents on real audio.** The browser checks for them used a stand-in
-  for the audio element that reports the song's position. Following a real
-  audio element was checked for the shared layer only; the accents read the
-  same signal.
+- **The first two seconds of a match.** In the simulator the stand-in clock
+  drove the pulse for about the first 2.3 seconds on the match screen (the
+  3-2-1 countdown), and the song took over after that. Why the song's position
+  is not available sooner was not looked into. Heat is zero then in a real
+  match, so it is a faint pulse and no accent. The simulator check forced Heat
+  up from the start; nobody has judged how the changeover looks at zero Heat.
