@@ -53,6 +53,9 @@ const NativeAppIcon = typeof GlitchNative !== "undefined" ? GlitchNative.appIcon
 // beat. On a page without them nothing pulses.
 const MusicSignal = typeof GlitchMusic !== "undefined" ? GlitchMusic : null;
 const MusicBeats = typeof GlitchBeats !== "undefined" ? GlitchBeats : null;
+// How the Eye looks and moves (glitchpong-eye.js). His fight is in this file;
+// on a page without that one he is drawn plainly.
+const EyeLook = typeof GlitchEye !== "undefined" ? GlitchEye : null;
 
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2152,11 +2155,9 @@ function injectGameById(gameId, options = {}) {
     const COUNTDOWN_2_SRC = resolveAssetPath("assets/2.png");
     const COUNTDOWN_1_SRC = resolveAssetPath("assets/1.png");
     const COUNTDOWN_GO_SRC = resolveAssetPath("assets/GO.png");
-    const BOSS_EYE_LEFT_SRC = resolveFreshAssetPath("assets/boss_eye_left.png");
-    const BOSS_EYE_RIGHT_SRC = resolveFreshAssetPath("assets/boss_eye_right.png");
+    // The Eye, open and shut. glitchpong-eye.js moves his pupil, so the game no
+    // longer loads the pictures of him looking left and right.
     const BOSS_EYE_NEUTRAL_SRC = resolveFreshAssetPath("assets/boss_eye_neutral.png");
-    const BOSS_EYE_LEFT_BLINK_SRC = resolveFreshAssetPath("assets/left_eye_blink.png");
-    const BOSS_EYE_RIGHT_BLINK_SRC = resolveFreshAssetPath("assets/right_eye_blink.png");
     const BOSS_EYE_NEUTRAL_BLINK_SRC = resolveFreshAssetPath("assets/straight_eye_blink.png");
 
     // ── Mobile detection: scale ball & paddle for touch screens ──────────────
@@ -2961,17 +2962,9 @@ function injectGameById(gameId, options = {}) {
     const countdown2Image = new Image();
     const countdown1Image = new Image();
     const countdownGoImage = new Image();
-    const bossEyeLeftImage = new Image();
-    const bossEyeRightImage = new Image();
     const bossEyeNeutralImage = new Image();
-    const bossEyeLeftBlinkImage = new Image();
-    const bossEyeRightBlinkImage = new Image();
     const bossEyeNeutralBlinkImage = new Image();
-    let bossEyeLeftReady = false;
-    let bossEyeRightReady = false;
     let bossEyeNeutralReady = false;
-    let bossEyeLeftBlinkReady = false;
-    let bossEyeRightBlinkReady = false;
     let bossEyeNeutralBlinkReady = false;
     let leftImageReady = false;
     let rightImageReady = false;
@@ -3090,6 +3083,11 @@ function injectGameById(gameId, options = {}) {
     let bossPhaseTimer = 0;
     let bossOutcome = null;
     let bossData = null;
+    // How he looks this frame (glitchpong-eye.js). Worked out from the fight
+    // once a frame by updateEyeLook, and never read by the fight.
+    let eyeLook = null;
+    let eyeLookFor = null;       // the fight that look belongs to
+    const eyeArt = { lids: null, shut: null, tried: false };
 
     // ── Pre-Boss Cinematic ──────────────────────────────────────────────────
     let preBossActive  = false;
@@ -4056,11 +4054,7 @@ function injectGameById(gameId, options = {}) {
     redPaddleImage.onload = () => { rightImageReady = true; };
     bluePaddleImage.src = BLUE_PADDLE_SRC;
     redPaddleImage.src = RED_PADDLE_SRC;
-    bossEyeLeftImage.onload = () => { bossEyeLeftReady = true; };
-    bossEyeRightImage.onload = () => { bossEyeRightReady = true; };
     bossEyeNeutralImage.onload = () => { bossEyeNeutralReady = true; };
-    bossEyeLeftBlinkImage.onload = () => { bossEyeLeftBlinkReady = true; };
-    bossEyeRightBlinkImage.onload = () => { bossEyeRightBlinkReady = true; };
     bossEyeNeutralBlinkImage.onload = () => { bossEyeNeutralBlinkReady = true; };
     let countdownAssetsRequested = false;
     let bossAssetsRequested = false;
@@ -4084,11 +4078,7 @@ function injectGameById(gameId, options = {}) {
           image.decode().then(markReady).catch(() => {});
         }
       };
-      requestEyeAsset(bossEyeLeftImage, BOSS_EYE_LEFT_SRC, () => { bossEyeLeftReady = true; });
-      requestEyeAsset(bossEyeRightImage, BOSS_EYE_RIGHT_SRC, () => { bossEyeRightReady = true; });
       requestEyeAsset(bossEyeNeutralImage, BOSS_EYE_NEUTRAL_SRC, () => { bossEyeNeutralReady = true; });
-      requestEyeAsset(bossEyeLeftBlinkImage, BOSS_EYE_LEFT_BLINK_SRC, () => { bossEyeLeftBlinkReady = true; });
-      requestEyeAsset(bossEyeRightBlinkImage, BOSS_EYE_RIGHT_BLINK_SRC, () => { bossEyeRightBlinkReady = true; });
       requestEyeAsset(bossEyeNeutralBlinkImage, BOSS_EYE_NEUTRAL_BLINK_SRC, () => { bossEyeNeutralBlinkReady = true; });
     }
     // iOS can defer images requested for the first time during a busy canvas
@@ -4537,6 +4527,8 @@ function injectGameById(gameId, options = {}) {
       bossPhaseTimer = 0;
       bossOutcome = null;
       bossData = null;
+      eyeLook = null;
+      eyeLookFor = null;
       clearPowerStates();
       resetBlackHoleNexusGameplay();
       arenaRoundReset();
@@ -5142,7 +5134,10 @@ function injectGameById(gameId, options = {}) {
         ctx.arc(cx, cy, burstR, 0, Math.PI * 2);
         ctx.stroke();
 
-        if (bossEyeNeutralReady) {
+        if (EyeLook) {
+          // The rip he comes through opens over the hole (glitchpong-eye.js).
+          EyeLook.drawRip(ctx, { x: cx, y: cy, length: 0.6 * (1 - Math.pow(1 - p, 2)), frames: t, calm: calmFlashes });
+        } else if (bossEyeNeutralReady) {
           const ew = BALL_R * 2 * eyeScale * 2.25;
           const eh = ew * 0.52;
           ctx.globalAlpha = Math.min(1, p * 1.8);
@@ -5206,7 +5201,8 @@ function injectGameById(gameId, options = {}) {
         drawPreBossSpeechBubble(preBossSnapX, preBossSnapY, Math.max(0, 1 - p*3));
       }
 
-      /* ── Phase 3: Ball morphs into boss eye at center (PB_GLITCH → PB_MORPH) ── */
+      /* ── Phase 3: Ball splits into a rip across centre court (PB_GLITCH → PB_MORPH).
+            His lids force it open once the fight begins (glitchpong-eye.js). ── */
       else {
         const p = (t - PB_GLITCH) / (PB_MORPH - PB_GLITCH);
         const ballAlpha = Math.max(0, 1 - p * 2.2);
@@ -5216,11 +5212,22 @@ function injectGameById(gameId, options = {}) {
         // Expanding red corona
         ctx.beginPath();
         ctx.arc(cx, cy, BALL_R * eyeScale * 1.4, 0, Math.PI*2);
-        ctx.fillStyle = `rgba(200,30,30,${0.18 * p})`;
+        if (EyeLook) {
+          // Soft at the edge: there is no art in front of it any more.
+          const corona = ctx.createRadialGradient(cx, cy, 0, cx, cy, BALL_R * eyeScale * 1.4);
+          corona.addColorStop(0, `rgba(200,30,30,${0.3 * p})`);
+          corona.addColorStop(1, "rgba(200,30,30,0)");
+          ctx.fillStyle = corona;
+        } else {
+          ctx.fillStyle = `rgba(200,30,30,${0.18 * p})`;
+        }
         ctx.fill();
 
-        // Eye image morphs in
-        if (bossEyeNeutralReady && eyeAlpha > 0) {
+        if (EyeLook) {
+          // The fight's alarm picks the rip up at this length.
+          EyeLook.drawRip(ctx, { x: cx, y: cy, length: 0.6 * (1 - Math.pow(1 - p, 2)), frames: t, calm: calmFlashes });
+        } else if (bossEyeNeutralReady && eyeAlpha > 0) {
+          // No glitchpong-eye.js on this page: his art fades in, as it used to.
           const ew = BALL_R * 2 * eyeScale * 2.2;
           const eh = ew * 0.52;
           ctx.globalAlpha = eyeAlpha;
@@ -5660,130 +5667,109 @@ function injectGameById(gameId, options = {}) {
       }
     }
 
+    // ── How the Eye looks ─────────────────────────────────────────────────────
+    // From here to the end of drawBossFight is drawing. It reads the fight above
+    // and changes none of it. His pupil only goes to a side when
+    // bossData.eyeState says so, which is when his old art used to turn, so the
+    // tell is the one it always was. The look itself is in glitchpong-eye.js.
+    function updateEyeLook() {
+      if (!EyeLook || !bossModeActive || !bossData) return;
+      if (eyeLookFor !== bossData) { eyeLook = EyeLook.create(); eyeLookFor = bossData; }
+      const side = bossData.eyeState;
+      const paddleMid = (side === "left" ? leftY : rightY) + paddleH / 2;
+      const shot = bossData.projectile;
+      const beat = mapAccent.beat;   // he breathes with the song, as the courts do
+      EyeLook.step(eyeLook, {
+        phase: bossPhase,
+        timer: bossPhaseTimer,
+        look: side,
+        aimY: (paddleMid - bossData.centerY) / (canvas.height / 2),
+        shot: shot ? { x: (shot.x - bossData.centerX) / (canvas.width / 2), y: (shot.y - bossData.centerY) / (canvas.height / 2) } : null,
+        returns: bossData.successfulReturns,
+        leftHits: bossData.leftHits,
+        rightHits: bossData.rightHits,
+        outcome: bossOutcome ? bossOutcome.type : null,
+        failedSide: bossOutcome ? bossOutcome.failedSide : null,
+        blinking: performance.now() < bossData.blinkUntil,
+        beat,
+        calm: calmFlashes,
+        fx: Math.min(1, rules.fx)
+      });
+      if (eyeLook.arrived) {
+        // His lids burst open.
+        haptic("eyeArrive");
+        if (!calmFlashes) triggerCameraKick(0, -6, 0.05);
+      }
+    }
+
     function drawBossFight() {
       if (!bossModeActive || !bossData) return;
-
-      const isBlinking = performance.now() < bossData.blinkUntil;
-      const useBlinkFrame = isBlinking && (
-        bossData.eyeState === "left" ? bossEyeLeftBlinkReady
-          : bossData.eyeState === "right" ? bossEyeRightBlinkReady
-            : bossEyeNeutralBlinkReady
-      );
-      const eyeImage = bossData.eyeState === "left"
-        ? (useBlinkFrame ? bossEyeLeftBlinkImage : bossEyeLeftReady ? bossEyeLeftImage : null)
-        : bossData.eyeState === "right"
-          ? (useBlinkFrame ? bossEyeRightBlinkImage : bossEyeRightReady ? bossEyeRightImage : null)
-          : (useBlinkFrame ? bossEyeNeutralBlinkImage : bossEyeNeutralReady ? bossEyeNeutralImage : null);
-
-      const alarmStrength = bossPhase === BOSS_PHASES.ALARM
+      const W = canvas.width, H = canvas.height;
+      const look = EyeLook && eyeLookFor === bossData ? eyeLook : null;
+      const alarm = bossPhase === BOSS_PHASES.ALARM;
+      const alarmStrength = alarm
         ? (0.18 + (Math.sin(bossData.alarmFlash) * 0.5 + 0.5) * 0.18)
         : 0.08;
 
       ctx.save();
-      ctx.fillStyle = `rgba(255,24,44,${alarmStrength})`;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      for (let i = 0; i < 5; i++) {
-        const y = 50 + ((performance.now() * 0.05 + i * 61) % Math.max(60, canvas.height - 100));
-        ctx.fillStyle = `rgba(255,90,110,${0.05 + alarmStrength * 0.18})`;
-        ctx.fillRect(0, y, canvas.width, 2);
+      if (look && alarm) {
+        // The alarm closes in from the edges: the rip in the middle is the thing to watch.
+        ctx.fillStyle = "rgba(255,24,44,0.08)";
+        ctx.fillRect(0, 0, W, H);
+        EyeLook.drawAlarm(ctx, W, H, alarmStrength * 1.5);
+      } else {
+        ctx.fillStyle = `rgba(255,24,44,${alarmStrength})`;
+        ctx.fillRect(0, 0, W, H);
       }
 
-      if (bossPhase === BOSS_PHASES.ALARM || bossPhase === BOSS_PHASES.CENTER_GLITCH) {
+      for (let i = 0; i < 5; i++) {
+        const y = 50 + ((performance.now() * 0.05 + i * 61) % Math.max(60, H - 100));
+        ctx.fillStyle = `rgba(255,90,110,${0.05 + alarmStrength * 0.18})`;
+        ctx.fillRect(0, y, W, 2);
+      }
+
+      if (alarm || bossPhase === BOSS_PHASES.CENTER_GLITCH) {
         ctx.fillStyle = "rgba(255,180,180,0.92)";
         ctx.font = "bold 28px monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        const warning = bossPhase === BOSS_PHASES.ALARM ? "SYSTEM CORRUPTED" : "CORRUPTION BREACH";
-        ctx.fillText(warning, canvas.width / 2, canvas.height * 0.18);
+        const warning = alarm ? "SYSTEM CORRUPTED" : "CORRUPTION BREACH";
+        ctx.fillText(warning, W / 2, H * 0.18);
         ctx.font = "bold 14px monospace";
         ctx.fillStyle = "rgba(255,240,240,0.82)";
-        ctx.fillText("MAX HEAT // CORE ENTITY DETECTED", canvas.width / 2, canvas.height * 0.18 + 32);
+        ctx.fillText("MAX HEAT // CORE ENTITY DETECTED", W / 2, H * 0.18 + 32);
       }
 
-      const orbitGlow = bossData.hitFlash > 0 ? 0.78 : 0.48;
-      for (const orb of bossData.orbitBalls) {
-        if (!orb.active) continue;
-        ctx.beginPath();
-        ctx.arc(orb.x, orb.y, 8, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(255,255,255,${0.70 + orbitGlow * 0.18})`;
-        ctx.shadowColor = "rgba(255,64,64,0.85)";
-        ctx.shadowBlur = 18;
-        ctx.fill();
-        ctx.shadowBlur = 0;
-      }
-
-      if (bossPhase === BOSS_PHASES.CENTER_GLITCH) {
-        ctx.beginPath();
-        ctx.arc(ballX, ballY, BALL_R + 1, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(255,255,255,0.95)";
-        ctx.shadowColor = "rgba(255,48,48,0.8)";
-        ctx.shadowBlur = 24;
-        ctx.fill();
-        ctx.shadowBlur = 0;
-      }
-
-      const eyeScale = bossPhase === BOSS_PHASES.MATERIALIZE
-        ? 0.62 + (1 - bossPhaseTimer / 26) * 0.58
-        : bossPhase === BOSS_PHASES.OUTRO && bossOutcome && bossOutcome.type === "fail"
-          ? 1.2 - Math.min(0.82, bossData.outroBallGrow * 0.82)
-          : 1.2;
-
-      if (eyeImage && bossPhase !== BOSS_PHASES.ALARM) {
-        const baseW = 180 * eyeScale;
-        const baseH = 104 * eyeScale;
-        const hitJitter = bossData.hitFlash > 0 ? (Math.random() - 0.5) * 8 : 0;
-        const glitchJitterX = bossData.eyeGlitchFrames > 0 ? (Math.random() - 0.5) * 12 : 0;
-        const glitchJitterY = bossData.eyeGlitchFrames > 0 ? (Math.random() - 0.5) * 6 : 0;
-        const drawX = bossData.centerX - baseW / 2 + hitJitter + glitchJitterX;
-        const drawY = bossData.centerY - baseH / 2 + glitchJitterY;
-        // The blink source art has a much wider internal canvas than the open-eye
-        // frames. Crop and map its visible bounds into the open frame's bounds so
-        // the boss neither grows nor shifts while blinking.
-        const normalBounds = {
-          left:    [96, 190, 290, 120],
-          right:   [106, 186, 302, 122],
-          neutral: [104, 186, 282, 132]
-        }[bossData.eyeState];
-        const blinkBounds = {
-          left:    [12, 146, 480, 208],
-          right:   [4, 146, 494, 208],
-          neutral: [12, 132, 470, 230]
-        }[bossData.eyeState];
-        const drawEyeFrame = (x, y) => {
-          if (!useBlinkFrame) {
-            if (isBlinking) {
-              // Fail-safe for mobile Safari: keep the same center and width,
-              // but compress the open art into a thin closed-lid line.
-              const closedH = Math.max(3, baseH * 0.09);
-              ctx.drawImage(eyeImage, x, y + (baseH - closedH) / 2, baseW, closedH);
-            } else {
-              ctx.drawImage(eyeImage, x, y, baseW, baseH);
-            }
-            return;
-          }
-          const [sx, sy, sw, sh] = blinkBounds;
-          const [nx, ny, nw, nh] = normalBounds;
-          ctx.drawImage(
-            eyeImage, sx, sy, sw, sh,
-            x + (nx / 500) * baseW,
-            y + (ny / 500) * baseH,
-            (nw / 500) * baseW,
-            (nh / 500) * baseH
-          );
-        };
-        if (bossData.eyeGlitchFrames > 0) {
-          ctx.globalAlpha = 0.34;
-          drawEyeFrame(drawX - 10, drawY + 2);
-          drawEyeFrame(drawX + 8, drawY - 3);
-          ctx.globalAlpha = 1;
+      if (look) {
+        if (!eyeArt.lids && !eyeArt.tried && bossEyeNeutralReady) {
+          eyeArt.tried = true;
+          eyeArt.lids = EyeLook.lids(bossEyeNeutralImage);
         }
-        drawEyeFrame(drawX, drawY);
-      } else if (bossPhase !== BOSS_PHASES.ALARM) {
-        ctx.beginPath();
-        ctx.ellipse(bossData.centerX, bossData.centerY, 82 * eyeScale, 40 * eyeScale, 0, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(255,255,255,0.85)";
-        ctx.fill();
+        eyeArt.shut = bossEyeNeutralBlinkReady ? bossEyeNeutralBlinkImage : null;
+        const at = { x: bossData.centerX, y: bossData.centerY, quality: getVisualQualityScale(), calm: calmFlashes };
+        const beaten = bossPhase === BOSS_PHASES.OUTRO && bossOutcome && bossOutcome.type === "fail";
+        EyeLook.draw(ctx, look, eyeArt, Object.assign({
+          ghost: bossData.eyeGlitchFrames > 0,
+          // A shot got through: he shrinks away, as he always has.
+          shrink: beaten ? 1 - Math.min(0.68, bossData.outroBallGrow * 0.68) : 1
+        }, at));
+        EyeLook.drawOrbs(ctx, look, bossData.orbitBalls, Object.assign({
+          // The one he throws next is the first he still holds (see the AIM phase above).
+          next: bossPhase === BOSS_PHASES.AIM ? bossData.orbitBalls.findIndex((orb) => orb.active) : -1,
+          hit: bossData.hitFlash > 0
+        }, at));
+        EyeLook.drawShock(ctx, at.x, at.y, look.shock, Math.hypot(W, H) * 0.62, { width: W, height: H, calm: calmFlashes, fx: Math.min(1, rules.fx) });
+        EyeLook.drawNameCard(ctx, W, H, look.card, { calm: calmFlashes });
+      } else {
+        // No glitchpong-eye.js on this page: his art as it is, and what he holds.
+        for (const orb of bossData.orbitBalls) {
+          if (!orb.active) continue;
+          ctx.beginPath();
+          ctx.arc(orb.x, orb.y, 8, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(255,255,255,0.8)";
+          ctx.fill();
+        }
+        if (bossEyeNeutralReady && !alarm) ctx.drawImage(bossEyeNeutralImage, bossData.centerX - 131, bossData.centerY - 131, 262, 262);
       }
 
       if (bossData.projectile) {
@@ -5797,10 +5783,19 @@ function injectGameById(gameId, options = {}) {
         ctx.shadowBlur = 0;
       }
 
-      ctx.fillStyle = "rgba(255,255,255,0.88)";
-      ctx.font = "bold 14px monospace";
-      ctx.textAlign = "center";
-      ctx.fillText(`BOSS RETURNS // BLUE ${bossData.leftHits}/3 // RED ${bossData.rightHits}/3`, canvas.width / 2, canvas.height - 30);
+      if (look) {
+        // Three pips a side: one fills each time that side blocks a shot.
+        EyeLook.drawPips(ctx, W, H, {
+          left: bossData.leftHits, right: bossData.rightHits,
+          leftRgb: ownerRgb("blue"), rightRgb: ownerRgb("red"),
+          popL: look.popL, popR: look.popR
+        });
+      } else {
+        ctx.fillStyle = "rgba(255,255,255,0.88)";
+        ctx.font = "bold 14px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(`BOSS RETURNS // BLUE ${bossData.leftHits}/3 // RED ${bossData.rightHits}/3`, W / 2, H - 30);
+      }
       ctx.restore();
     }
 
@@ -14119,6 +14114,7 @@ function injectGameById(gameId, options = {}) {
           else rightY = clamp(rightY, 0, canvas.height - paddleH);
         }
         updateBossFight();
+        updateEyeLook();
         scoreFlashFrames = Math.max(0, scoreFlashFrames - 1);
         glitchPulse = Math.max(0, glitchPulse - 1);
         render();

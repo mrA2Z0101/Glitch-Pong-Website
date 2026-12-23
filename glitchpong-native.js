@@ -59,6 +59,7 @@
     critical: () => [buzz(0, 0.32, 0.12, 1.05)],
     // The Eye
     eyeWake:     () => [tap(0, 0.6, 0.1), tap(0.28, 0.8, 0.1), tap(0.56, 1, 0.1), buzz(0.6, 0.5, 0.1, 0.35)],
+    eyeArrive:   () => [tap(0, 1, 0.2), buzz(0.02, 1, 0.05, 0.45), tap(0.5, 0.6, 0.7)],   // its lids burst open
     eyeShot:     () => [tap(0, 0.85, 1), tap(0.07, 0.55, 1)],            // one of its shots is coming at you
     eyeBlock:    () => [tap(0, 1, 0.35)],
     eyeHit:      () => [buzz(0, 1, 0, 0.4)],                             // a shot got past you
