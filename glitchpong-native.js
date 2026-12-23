@@ -4,9 +4,10 @@
 //
 // The app's Swift code (ios-app/ios/App/App/Glitch*Plugin.swift) registers two
 // Capacitor plugins, and Capacitor puts them on window.Capacitor.Plugins. This file
-// is the only place that talks to them. Where they are missing (the website, or a
-// test) every call here does nothing and returns false, so glitchpong-site.js never
-// has to ask where it is running.
+// talks to them for everything except the Game Center save, which has a file of its
+// own (glitchpong-cloud.js) and uses the same Game Center plugin. Where the plugins
+// are missing (the website, or a test) every call here does nothing and returns
+// false, so glitchpong-site.js never has to ask where it is running.
 //
 // What a haptic feels like is decided here, not in Swift: the app only plays the
 // list of taps and rumbles it is handed. See docs/haptics.md and docs/game-center.md.

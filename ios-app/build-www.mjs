@@ -25,6 +25,7 @@ const SCRIPTS = [
   "glitchpong-native.js",
   "glitchpong-beats.js",
   "glitchpong-music.js",
+  "glitchpong-cloud.js",
   "glitchpong-site.js"
 ];
 
