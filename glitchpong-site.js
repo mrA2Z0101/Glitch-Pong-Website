@@ -56,6 +56,7 @@ const MusicBeats = typeof GlitchBeats !== "undefined" ? GlitchBeats : null;
 // How the Eye looks and moves (glitchpong-eye.js). His fight is in this file;
 // on a page without that one he is drawn plainly.
 const EyeLook = typeof GlitchEye !== "undefined" ? GlitchEye : null;
+const EyeSound = typeof GlitchEyeSound !== "undefined" ? GlitchEyeSound : null;
 
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -3088,6 +3089,12 @@ function injectGameById(gameId, options = {}) {
     let eyeLook = null;
     let eyeLookFor = null;       // the fight that look belongs to
     const eyeArt = { lids: null, shut: null, tried: false };
+    // How he sounds this frame, and what he says (glitchpong-eye-sound.js).
+    // Worked out from the fight once a frame by updateEyeSound, and never read by it.
+    let eyeVoice = null;
+    let eyeVoiceFor = null;      // the fight that sound belongs to
+    let eyeLostRun = 0;          // fights in a row that ended with a shot getting through
+    const eyeSaid = { text: "", frames: -1 };   // his words on the court; they outlast the fight by a moment
 
     // ── Pre-Boss Cinematic ──────────────────────────────────────────────────
     let preBossActive  = false;
@@ -3673,6 +3680,67 @@ function injectGameById(gameId, options = {}) {
         }
       }
 
+      // ── The Eye's own sound ────────────────────────────────────────────────
+      // glitchpong-eye-sound.js says what to play and makes it; this decides
+      // whether it may be heard. His effects and his voice follow the SFX
+      // switch, the Lair's music under him follows the music switch, and on a
+      // low battery he keeps his voice and his effects but not the drone.
+      let eyeRig = null;
+      const eyeFiles = new Map();   // file -> the decoded recording, or the promise of it
+      function eyeLoad(ac, file) {
+        if (eyeFiles.has(file)) return Promise.resolve(eyeFiles.get(file));
+        const pending = fetch(soundUrl(file))
+          .then((response) => {
+            if (!response.ok) throw new Error(`Unable to load ${file}`);
+            return response.arrayBuffer();
+          })
+          .then((bytes) => ac.decodeAudioData(bytes.slice(0)))
+          .then((buffer) => { eyeFiles.set(file, buffer); return buffer; })
+          .catch((error) => { eyeFiles.delete(file); throw error; });
+        eyeFiles.set(file, pending);
+        return pending;
+      }
+      // `hush` also cuts a line he is in the middle of.
+      function eyeClose(fade, hush) {
+        if (!eyeRig) return;
+        EyeSound.close(eyeRig, fade, hush);
+        eyeRig = null;
+      }
+      // `cues` are what began this frame; `state` is how present and how angry he is.
+      function eyeSound(cues, state) {
+        if (!EyeSound) return;
+        if (!sfxEnabled || visibilitySuspended) { eyeClose(0.1, true); return; }
+        const ac = getSynthContext();
+        if (!ac || ac.state !== "running") return;
+        if (eyeRig && eyeRig.ac !== ac) eyeClose(0, true);
+        if (!eyeRig) eyeRig = EyeSound.open(ac);
+        const rig = eyeRig, lean = savingPower();
+        const lair = musicEnabled && !lean && currentArenaId !== "lair" && arenaRules.id !== "beat";
+        for (const cue of cues) {
+          if (cue.cue === "ready") {
+            for (const file of cue.files) eyeLoad(ac, file).catch(() => {});
+            if (lair) eyeLoad(ac, EyeSound.BLEED).catch(() => {});
+          } else if (cue.cue === "say") {
+            const asked = ac.currentTime;
+            eyeLoad(ac, cue.line.file).then((buffer) => {
+              const late = ac.currentTime - asked;
+              // A line that took too long to fetch is not worth saying late; its words are on the court.
+              if (eyeRig === rig && sfxEnabled && late < 0.6) EyeSound.speak(rig, buffer, ac.currentTime + Math.max(0.012, cue.after - late));
+            }).catch(() => {});
+            duckMusic(0.6, 1500);
+          } else EyeSound.play(rig, cue);
+        }
+        // The Lair's music comes in once his lids are open. Asked for here and
+        // not on the cue, so it comes back after a hidden tab or a switch flipped.
+        if (!lair) EyeSound.unbleed(rig);
+        else if (state.here && !rig.lair) {
+          rig.lair = true;
+          eyeLoad(ac, EyeSound.BLEED).then((buffer) => { if (eyeRig === rig && rig.lair) EyeSound.bleed(rig, buffer); }).catch(() => {});
+        }
+        EyeSound.hold(rig, lean ? 0 : state.level, state.rage);
+        if (state.level > 0.3) duckMusic(EyeSound.TUNING.duck, 300);
+      }
+
       // Plays `owner`'s equipped sound pack in place of a recording. Returns
       // true when it did, so the caller can skip the recording.
       function playPackSound(owner, kind, options) {
@@ -3779,6 +3847,7 @@ function injectGameById(gameId, options = {}) {
           currentMatchPlaylistKey = null;
         }
         stopNexusHum();
+        eyeClose(0.1, true);
       }
 
       function stopAll() {
@@ -3787,6 +3856,7 @@ function injectGameById(gameId, options = {}) {
         visibilitySuspended = false;
         stopCurrentMusic(true);
         stopNexusHum();
+        eyeClose(0, true);
         currentMusic = null;
         currentMusicKey = null;
         currentMatchTrackIndex = -1;
@@ -3822,6 +3892,7 @@ function injectGameById(gameId, options = {}) {
           try { audio.currentTime = 0; } catch (error) {}
         });
         transientAudios.clear();
+        eyeClose(0.05, true);
         if (nexusHum && nexusHum.ctx && nexusHum.ctx.state === "running") {
           nexusHum.ctx.suspend().catch(() => {});
         }
@@ -4018,6 +4089,9 @@ function injectGameById(gameId, options = {}) {
         countdown1() { playOneShot("countdown1", { volume: 0.5, duck: 0.20, duckDuration: 180 }); },
         countdownGo() { playOneShot("countdownGo", { volume: 0.62, duck: 0.28, duckDuration: 260 }); },
         beatStep, beatHit, thunder, mapSfx,
+        // The Eye: this frame's cues and how he stands, then the end of his fight.
+        eye(cues, state) { eyeSound(cues, state); },
+        eyeGone() { eyeClose(0.5, false); },
         isMusicEnabled() { return musicEnabled; },
         // Which track is playing and how far in, for the maps that move with it
         // (updateMusicSignal). Null when nothing is.
@@ -4043,6 +4117,7 @@ function injectGameById(gameId, options = {}) {
               try { source.stop(0); } catch (error) {}
             });
             activeSfxSources.clear();
+            eyeClose(0, true);
           } else if (isMobileDevice) {
             unlockSfxFromGesture();
           }
@@ -4529,6 +4604,10 @@ function injectGameById(gameId, options = {}) {
       bossData = null;
       eyeLook = null;
       eyeLookFor = null;
+      eyeVoice = null;
+      eyeVoiceFor = null;
+      eyeSaid.frames = -1;
+      pongAudio.eyeGone();
       clearPowerStates();
       resetBlackHoleNexusGameplay();
       arenaRoundReset();
@@ -5700,6 +5779,54 @@ function injectGameById(gameId, options = {}) {
         haptic("eyeArrive");
         if (!calmFlashes) triggerCameraKick(0, -6, 0.05);
       }
+    }
+
+    // ── How the Eye sounds ────────────────────────────────────────────────
+    // The same rule as his look: this reads the fight and changes none of it.
+    // The charge is asked for on the frame bossData.eyeState first names a side,
+    // so the tell a player hears is the tell a player sees. The sound itself,
+    // and his lines, are in glitchpong-eye-sound.js.
+    function updateEyeSound() {
+      if (!EyeSound || !bossModeActive || !bossData) return;
+      if (eyeVoiceFor !== bossData) { eyeVoice = EyeSound.create(); eyeVoiceFor = bossData; }
+      const cues = EyeSound.step(eyeVoice, {
+        phase: bossPhase,
+        timer: bossPhaseTimer,
+        look: bossData.eyeState,
+        shot: bossData.projectile,
+        returns: bossData.successfulReturns,
+        leftHits: bossData.leftHits,
+        outcome: bossOutcome ? bossOutcome.type : null,
+        failedSide: bossOutcome ? bossOutcome.failedSide : null
+      }, {
+        survived: GlitchProgression.data.bossSurvivals,
+        lost: eyeLostRun,
+        left: mySide("left"),
+        right: mySide("right")
+      });
+      for (const cue of cues) {
+        if (cue.cue === "say") { eyeSaid.text = cue.line.text; eyeSaid.frames = 0; }
+        else if (cue.cue === "fail") eyeLostRun += 1;
+        else if (cue.cue === "leave") eyeLostRun = 0;
+      }
+      pongAudio.eye(cues, eyeVoice);
+    }
+
+    // His words, and the end of his sound. Both outlast the fight by a moment,
+    // so this runs every time the court is drawn, not only while he is out.
+    function drawEyeWords() {
+      if (!EyeSound) return;
+      if (eyeVoiceFor && (!bossModeActive || eyeVoiceFor !== bossData)) {
+        eyeVoice = null;
+        eyeVoiceFor = null;
+        pongAudio.eyeGone();
+      }
+      // Paused: his drone waits with the game, and so do his words.
+      const waiting = isPaused || adminFrozen();
+      if (waiting && eyeVoice) pongAudio.eye([], { level: 0, rage: eyeVoice.rage, here: eyeVoice.here });
+      if (eyeSaid.frames < 0) return;
+      EyeSound.drawCaption(ctx, canvas.width, canvas.height, eyeSaid.text, eyeSaid.frames, { calm: calmFlashes });
+      if (!waiting) eyeSaid.frames = eyeSaid.frames + 1 < EyeSound.TUNING.captionFrames ? eyeSaid.frames + 1 : -1;
     }
 
     function drawBossFight() {
@@ -10710,6 +10837,7 @@ function injectGameById(gameId, options = {}) {
       if (arenaRules.id === "panic") drawPanicDarkness(getHeatRatio());
       else if (arenaRules.id === "archive") drawArchiveBuild(getHeatRatio());
       drawBossFight();
+      drawEyeWords();
       let status = twoPlayerMode ? "2P" : "1P";
       if (customMatch) status += ' // <span style="color:#ffd27a">CUSTOM</span>';
       if (dailyMatch) status += ` // <span style="color:#ffd27a">DAILY: ${dailyMatch.twist.name}</span>`;
@@ -14115,6 +14243,7 @@ function injectGameById(gameId, options = {}) {
         }
         updateBossFight();
         updateEyeLook();
+        updateEyeSound();
         scoreFlashFrames = Math.max(0, scoreFlashFrames - 1);
         glitchPulse = Math.max(0, glitchPulse - 1);
         render();
