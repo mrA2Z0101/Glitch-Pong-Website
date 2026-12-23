@@ -76,6 +76,8 @@ The app was built with Xcode 27.3 and run in the iPhone 17 simulator with the re
 - After the app was closed, the Home Screen showed the new icon. When the app was opened again, the Store showed the icon the phone reported.
 - Closing the app while the notice was still up kept the new icon and did no harm.
 
-That run also found the reason for the look-up in the Swift plugin. A request for an icon the app doesn't have failed, as it should, but after it iOS turned down every later change with "Resource temporarily unavailable", for real icons too, until the simulator was restarted. The look-up was added after the run, so that request can no longer reach iOS.
+The first run also found the reason for the look-up in the Swift plugin. A request for an icon the app doesn't have failed, as it should, but after it iOS turned down every later change with "Resource temporarily unavailable", for real icons too, until the simulator was restarted.
+
+The look-up was added and the run was repeated, starting with a request for an icon the app doesn't have. The plugin refused it itself, the simulator's log showed that iOS was never asked for it, and all 15 changes after it went through.
 
 It has not been tried on an iPhone.
