@@ -1,5 +1,5 @@
-const SHELL_CACHE = "glitch-pong-shell-v61";
-const RUNTIME_CACHE = "glitch-pong-runtime-v61";
+const SHELL_CACHE = "glitch-pong-shell-v62";
+const RUNTIME_CACHE = "glitch-pong-runtime-v62";
 
 const SHELL_FILES = [
   "./",
@@ -13,7 +13,8 @@ const SHELL_FILES = [
   "./glitchcade-floor.js?v=floor-7",
   "./glitchcade-state.js?v=floor-4",
   "./glitchcade-microgames.js?v=floor-4",
-  "./glitchpong-site.js?v=glitchcade-32",
+  "./glitchpong-site.js?v=glitchcade-33",
+  "./glitchpong-eye.js?v=eye-1",
   "./glitchpong-beats.js?v=beats-2",
   "./glitchpong-music.js?v=music-2",
   "./glitchpong-arenas.js?v=arenas-4",
@@ -34,11 +35,7 @@ const SHELL_FILES = [
   "./assets/boss_eye_left.png",
   "./assets/boss_eye_right.png",
   "./assets/boss_eye_neutral.png",
-  "./assets/boss_eye_left.png?v=mobile-menu-16",
-  "./assets/boss_eye_right.png?v=mobile-menu-16",
   "./assets/boss_eye_neutral.png?v=mobile-menu-16",
-  "./assets/left_eye_blink.png?v=mobile-menu-16",
-  "./assets/right_eye_blink.png?v=mobile-menu-16",
   "./assets/straight_eye_blink.png?v=mobile-menu-16"
 ];
 

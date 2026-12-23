@@ -14,6 +14,7 @@ The iPhone app taps and rumbles along with the match. The website has no haptics
 | You score / you concede | Two rising taps / one dull buzz |
 | Critical Heat | A steady low rumble for as long as it lasts |
 | The Eye wakes | Three slow thuds and a buzz |
+| The Eye's lids burst open | A slam and a long buzz, then a soft thud |
 | The Eye throws at you | A sharp double tick |
 | You block the Eye's shot / it gets past you | A hard tap / a long buzz |
 | You survive the Eye | Three rising taps |
