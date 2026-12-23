@@ -15,8 +15,13 @@ import UIKit
 ///                    "default" is the icon the app came with.
 ///         supported  false where iOS won't let an app change its icon.
 ///
-/// `set` fails, and changes nothing, if the app has no icon set of that name.
+/// `set` fails, and changes nothing, if the app has no icon set of that name. It
+/// finds that out itself and never asks iOS for such a name: after one request for
+/// an icon the app doesn't have, iOS turned down every later change (seen in the
+/// simulator, until the simulator was restarted).
+///
 /// iOS shows its own notice every time the icon changes. An app can't turn it off.
+/// `set` answers once the player has pressed OK on it.
 @objc(GlitchAppIconPlugin)
 public class GlitchAppIconPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "GlitchAppIconPlugin"
@@ -49,6 +54,10 @@ public class GlitchAppIconPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.reject("That is not an icon's name.", "NO_SUCH_ICON")
                 return
             }
+            guard id == Self.standard || Self.built().contains(Self.prefix + id) else {
+                call.reject("The app has no icon called \(id).", "NO_SUCH_ICON")
+                return
+            }
             let name: String? = id == Self.standard ? nil : Self.prefix + id
             if app.alternateIconName == name {
                 call.resolve(Self.state())
@@ -64,6 +73,13 @@ public class GlitchAppIconPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
             }
         }
+    }
+
+    /// The extra icon sets Xcode built into the app. It lists them in Info.plist.
+    private static func built() -> Set<String> {
+        let icons = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any]
+        let extra = icons?["CFBundleAlternateIcons"] as? [String: Any]
+        return Set((extra ?? [:]).keys)
     }
 
     /// Which icon is on now, as the Store's id for it. Call it on the main thread.
