@@ -29,10 +29,11 @@ Icons are cosmetic like everything else in the Store. They have no gold trim, th
 ## How it behaves
 
 - There is one icon for the whole phone, so it does not matter which player's side the Store is showing.
-- iOS shows its own notice ("You have changed the icon for Glitch Pong") every time the icon changes. An app can't turn that off.
+- iOS shows its own notice ("You have changed the icon for Glitch Pong") every time the icon changes. An app can't turn that off. The game waits behind the notice, and the card says CHANGING… until OK is pressed.
 - The phone keeps which icon is on, not the save. The game asks the phone when it starts and when the Store opens, and shows what it answers. So after a save is moved from another phone, the icon on the Home Screen is still the one this phone had.
 - A save that goes to the website and back keeps the icons that were bought.
 - Where iOS won't let an app change its icon, the tab says so and still shows what has been unlocked.
+- The Swift plugin looks an icon's name up in the built app before it asks iOS for it, and refuses a name the app doesn't have. iOS must not be asked for one: see "What has been checked".
 
 ## How it is built
 
@@ -65,4 +66,16 @@ Two things the unlock rules count were added for the icons: `criticalWins` (an a
 
 ## What has been checked
 
-The Store tab was checked in a phone-sized browser with a stand-in for the Swift plugin. Whether the icon really changes can only be seen in the iOS simulator or on an iPhone.
+The Store tab was checked in a phone-sized browser with a stand-in for the Swift plugin.
+
+The app was built with Xcode 27.3 and run in the iPhone 17 simulator with the real Swift plugin:
+
+- The built app's `Info.plist` lists all 14 extra icons.
+- The Store changed the icon to each of the 15 in turn. A small UI test pressed OK on iOS's notice each time. The notice showed the right picture every time, the card then said ON YOUR HOME SCREEN, and the save followed.
+- The two icons that cost coins were bought first, and the coins were taken once.
+- After the app was closed, the Home Screen showed the new icon. When the app was opened again, the Store showed the icon the phone reported.
+- Closing the app while the notice was still up kept the new icon and did no harm.
+
+That run also found the reason for the look-up in the Swift plugin. A request for an icon the app doesn't have failed, as it should, but after it iOS turned down every later change with "Resource temporarily unavailable", for real icons too, until the simulator was restarted. The look-up was added after the run, so that request can no longer reach iOS.
+
+It has not been tried on an iPhone.

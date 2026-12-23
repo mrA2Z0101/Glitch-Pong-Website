@@ -230,6 +230,11 @@ test('Xcode builds every icon set into the app, and Swift builds the same names'
   assert.match(swift, /let jsName = "GlitchAppIcon"/);
   assert.match(swift, /setAlternateIconName\(name\)/);
   assert.match(swift, /supportsAlternateIcons/);
+  // The plugin looks the name up in the built app before it asks iOS. In the simulator,
+  // one request for an icon the app doesn't have made iOS turn down every later change.
+  assert.match(swift, /CFBundleAlternateIcons/);
+  const lookup = swift.indexOf('Self.built().contains(Self.prefix + id)');
+  assert.ok(lookup > 0 && lookup < swift.indexOf('setAlternateIconName(name)'), 'the name is looked up before iOS is asked');
 });
 
 test('with no icon plugin the bridge says the icon can\'t be changed', async () => {
