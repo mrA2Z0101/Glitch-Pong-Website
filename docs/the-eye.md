@@ -9,7 +9,7 @@ The Eye is the boss of Glitch Pong. It arrives when a rally reaches full Heat, t
 | The ball freezes at full Heat | The ball glitches to the centre and splits into a **rip** across the court. In Black-Hole Nexus the rip opens over the hole |
 | The alarm (`SYSTEM CORRUPTED`) | Red closes in from the edges. The rip gets longer, a pupil sweeps behind it, and the six shots it will throw come out of it one after another |
 | The breach (`CORRUPTION BREACH`) | Its lids force the rip apart from the inside |
-| It opens | The lids burst open past where they rest, a shockwave crosses the court, the court jolts, and a card names it: **THE EYE // CORE ENTITY**. In the app the phone gives a slam and a long buzz |
+| It opens | The lids burst open past where they rest, a shockwave crosses the court, the court jolts, and a card names it: **THE EYE // CORE ENTITY** (on a court under 350 points high, a phone with Display Zoom on, the card is his name alone so it stops short of his ring of shots). In the app the phone gives a slam and a long buzz |
 | Deciding | It hovers and breathes with the music. The pupil darts about, never far |
 | **The tell** | The pupil snaps to the side it has chosen and to the height of that paddle. The iris burns orange and narrows to a slit, and the shot it is about to throw swells, joined to the iris by a thread |
 | The throw | It recoils away from the shot, its lids snap wide, and it watches the shot fly |

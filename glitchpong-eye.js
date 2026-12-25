@@ -727,6 +727,10 @@
     const big = calm ? 1 : 1 + (1 - easeOut(landing)) * 1.6;
     const y = Math.round(height * 0.17);
     const wide = wordWidth(NAME, unit), tall = unit * 7;
+    // On the shortest courts (a phone screen 320 points high) the full band
+    // reached down into his ring of shots, so there the card is his name alone.
+    const short = height < 350;
+    const under = short ? 5 : 8;   // units from the middle of his name to the lower rule
     ctx.save();
     // The band behind his name thins to nothing before the edges of the court,
     // so it never lies over a paddle.
@@ -739,13 +743,13 @@
       return g;
     };
     ctx.fillStyle = band([8, 0, 16], 0.62 * alpha);
-    ctx.fillRect(0, y - unit * 6, width, unit * 14);
+    ctx.fillRect(0, y - unit * 6, width, unit * (6 + under));
     ctx.fillStyle = band([255, 60, 90], 0.8 * alpha);
     ctx.fillRect(0, y - unit * 6, width, 2);
-    ctx.fillRect(0, y + unit * 8 - 2, width, 2);
+    ctx.fillRect(0, y + unit * under - 2, width, 2);
     if (frames < 5 && !calm) {
       ctx.fillStyle = band([255, 255, 255], 0.32 * (1 - frames / 5));
-      ctx.fillRect(0, y - unit * 6, width, unit * 14);
+      ctx.fillRect(0, y - unit * 6, width, unit * (6 + under));
     }
     ctx.translate(Math.round(width / 2), y);
     ctx.scale(big, big);
@@ -761,7 +765,7 @@
     ctx.font = `bold ${Math.max(10, unit * 2)}px monospace`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(TITLE, 0, tall / 2 + unit * 2.4);
+    if (!short) ctx.fillText(TITLE, 0, tall / 2 + unit * 2.4);
     ctx.restore();
   }
 
