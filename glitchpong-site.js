@@ -2218,9 +2218,13 @@ function injectGameById(gameId, options = {}) {
           /* Padding counts inside the size: without this the lobby panels came */
           /* out taller and wider than the screen and lost their edges. */
           box-sizing:border-box !important;
-          width:calc(100% - 16px) !important;
+          /* Between the notch and the far edge, and above the home bar. As wide */
+          /* and tall as the glass, a panel put its first tab under the notch on */
+          /* the narrow iPhones and its BACK button under the home bar on all. */
+          width:calc(100% - 2 * max(8px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px))) !important;
           max-width:760px !important;
-          max-height:calc(100% - 12px) !important;
+          max-height:calc(100% - 12px - env(safe-area-inset-bottom, 0px)) !important;
+          top:calc(50% - env(safe-area-inset-bottom, 0px) / 2) !important;
           padding:12px 14px !important;
           border-radius:16px !important;
           overflow-x:hidden !important;
@@ -2260,14 +2264,24 @@ function injectGameById(gameId, options = {}) {
         /* Two short lines on a phone, so the button stays clear of the title's G. */
         .gp-mobile-ui #gp-daily-action { left:2.5% !important; flex-direction:column !important; align-items:flex-start !important; gap:3px !important; padding:6px 9px !important; font-size:10px !important; }
         .gp-mobile-ui #gp-daily-action svg { display:none !important; }
+        /* The shortest iPhone screens (Display Zoom, 320 points high) draw the */
+        /* title small enough for the button to touch its G again. */
+        @media (max-height: 340px) {
+          .gp-mobile-ui #gp-daily-action { left:0.4% !important; padding:5px 7px !important; font-size:9px !important; }
+        }
         .gp-mobile-ui #gp-mode-back-action { left:2.5% !important; }
         /* Out of the middle, where it sat on top of the PLAYER 2 button. */
         .gp-mobile-ui #gp-custom-action {
           left:auto !important;
           right:2.5% !important;
+          /* Lifted off the strip the home bar owns. */
+          bottom:max(2.2%, calc(env(safe-area-inset-bottom, 0px) - 4px)) !important;
           transform:none !important;
           min-height:44px !important;
         }
+        /* Custom Match's own choices were 34 points tall: under a thumb's width. */
+        .gp-mobile-ui #gp-custom-panel [data-custom-set],
+        .gp-mobile-ui #gp-custom-panel [data-custom-opponent] { min-height:44px !important; }
         /* BACK stays on screen: a phone has no Esc key, and these panels scroll */
         /* a long way (the Store lists every cosmetic) before the button. */
         .gp-mobile-ui #gp-settings-panel > button[aria-label="Back"],
@@ -2342,7 +2356,7 @@ function injectGameById(gameId, options = {}) {
           bottom:-12px;
           z-index:3;
           padding:6px 0 2px;
-          background:rgba(5,9,18,.96);
+          background:rgb(5,9,18);
         }
         .gp-mobile-ui .gp-difficulty-grid { gap:8px !important; margin-bottom:12px !important; }
         .gp-mobile-ui .gp-difficulty-grid > button { padding:11px 6px !important; border-radius:12px !important; }
@@ -4416,6 +4430,51 @@ function injectGameById(gameId, options = {}) {
       onlineState.statsRecorded = true;
     }
 
+    // ── End-of-match notices on a small screen ───────────────────────────────
+    // The "+10 COINS" banner and the achievement pop-ups were placed for a tall
+    // window: top centre. A phone's match summary starts at the very top of the
+    // screen, so they landed on the result, the XP total and the table. While
+    // that summary is up they go in the empty column to its right instead.
+    function summaryIsCompact() { return isMobileDevice || canvas.height < 560 || canvas.width < 840; }
+    // The summary's side margin: clear of the notch and the Dynamic Island.
+    function summarySafeX() {
+      return Math.max(18, Math.min(42, canvas.width * 0.045), safeInsetLeft + 8, safeInsetRight + 8);
+    }
+    function summaryNoticeColumn() {
+      if (progScreen !== "matchSummary" || !progSummaryData || !summaryIsCompact()) return null;
+      const safeX = summarySafeX();
+      const tableHalfW = Math.min(120, canvas.width / 2 - safeX);
+      const width = Math.min(280, canvas.width / 2 - tableHalfW - 14 - safeX);
+      if (width < 110) return null;   // no column to speak of: leave them where they were
+      return { right: Math.round(safeX), top: Math.round(Math.max(42, canvas.height * 0.105) + 26), width: Math.floor(width) };
+    }
+    function placeCoinReward(el, shown) {
+      const col = summaryNoticeColumn();
+      el.style.left = col ? "auto" : "50%";
+      el.style.right = col ? `${col.right}px` : "auto";
+      el.style.top = col ? `${col.top}px` : "max(64px, calc(env(safe-area-inset-top) + 56px))";
+      el.style.width = col ? `${col.width}px` : "";
+      const narrow = !!col && col.width < 150;   // the smallest iPhone screens
+      el.style.padding = col ? "8px 10px" : "10px 18px";
+      el.style.fontSize = narrow ? "9px" : col ? "10px" : "12px";
+      el.firstChild.style.fontSize = narrow ? "14px" : col ? "17px" : "22px";
+      el.style.transform = `translate(${col ? "0" : "-50%"},${shown ? "0" : "-12px"})`;
+    }
+    // Called every frame. When the small summary comes up the notices move beside
+    // it; when it goes, the coin banner goes with it (it was about that screen)
+    // and a pop-up still showing returns to the top.
+    let noticesDocked = false;
+    function dockMatchEndNotices() {
+      const docked = !!summaryNoticeColumn();
+      if (docked === noticesDocked) return;
+      noticesDocked = docked;
+      overlay.querySelectorAll(".gp-coin-reward").forEach((el) => {
+        if (docked) placeCoinReward(el, true);
+        else el.remove();
+      });
+      placeAchievementToast(achievementToast.style.opacity === "1");
+    }
+
     // A short "+10 COINS" banner over the match summary.
     // `custom` is { coins, detail } for a payout that isn't a plain win (Daily Glitch).
     function showCoinReward(wallet, custom) {
@@ -4425,7 +4484,7 @@ function injectGameById(gameId, options = {}) {
       el.style.cssText = [
         "position:absolute", "left:50%", "top:max(64px, calc(env(safe-area-inset-top) + 56px))",
         "transform:translate(-50%,-12px)", "z-index:2147483647", "pointer-events:none",
-        "display:flex", "flex-direction:column", "align-items:center", "gap:4px",
+        "display:flex", "flex-direction:column", "align-items:center", "gap:4px", "box-sizing:border-box",
         "padding:10px 18px", "border:1px solid rgba(255,210,122,.7)", "border-radius:12px",
         "background:rgba(14,10,4,.88)", "box-shadow:0 0 26px rgba(255,210,122,.35)",
         "color:#ffd27a", "font:700 12px monospace", "letter-spacing:.08em", "text-align:center",
@@ -4433,8 +4492,9 @@ function injectGameById(gameId, options = {}) {
       ].join(";");
       el.firstChild.style.cssText = "font:900 22px monospace;letter-spacing:.14em;text-shadow:0 0 14px rgba(255,210,122,.8)";
       el.lastChild.style.cssText = "color:#c9b48a;font-weight:400";
+      placeCoinReward(el, false);
       overlay.appendChild(el);
-      requestAnimationFrame(() => { el.style.opacity = "1"; el.style.transform = "translate(-50%,0)"; });
+      requestAnimationFrame(() => { el.style.opacity = "1"; placeCoinReward(el, true); });
       addTimer(setTimeout(() => { el.style.opacity = "0"; }, 4200));
       addTimer(setTimeout(() => el.remove(), 4700));
       try { pongAudio.buttonHover(); } catch (e) {}
@@ -7123,7 +7183,10 @@ function injectGameById(gameId, options = {}) {
         ctx.shadowColor = "rgba(100,190,255,0.7)";
         ctx.shadowBlur  = 10;
         ctx.textAlign   = "left";
-        ctx.fillText(`💤 DROWSY  ×${rallyHits - 29}`, 18, canvas.height - 54);
+        // With the Heat bar: in from the notch and the rounded corner, and up
+        // with it off the home bar (it used to sit on the bar's own label there).
+        const drowsyFrame = hudBarFrame();
+        ctx.fillText(`💤 DROWSY  ×${rallyHits - 29}`, drowsyFrame.x - 2, canvas.height - 54 - drowsyFrame.lift);
         ctx.shadowBlur  = 0;
         ctx.globalAlpha = 1;
       }
@@ -7349,6 +7412,24 @@ function injectGameById(gameId, options = {}) {
       }
     }
 
+    // Where the three perk cards go. The drawing and the touch test share it, so
+    // a tap always lands on the card it looks like it is on. The row keeps clear
+    // of the notch and the Dynamic Island, which used to cover the first card's edge.
+    function perkCardLayout() {
+      const compact = isMobileDevice || canvas.height < 560 || canvas.width < 840;
+      const gap = compact ? 8 : 18;
+      const edge = Math.max(40, safeInsetLeft + 8 + gap, safeInsetRight + 8 + gap);
+      const cardW = Math.min(260, (canvas.width - edge * 2) / 3);
+      // Shorter on the shortest screens, so the prompt under the cards clears the home bar.
+      const cardH = compact ? Math.max(118, Math.min(160, canvas.height - 158 - safeInsetBottom)) : 180;
+      const totalW = cardW * 3 + gap * 2;
+      return {
+        compact, gap, cardW, cardH,
+        startX: canvas.width / 2 - totalW / 2,
+        cardY: compact ? 112 : canvas.height / 2 - cardH / 2 + 20
+      };
+    }
+
     function drawPerkSelectScreen() {
       if (progScreen !== "perkSelect") return;
       const t = Math.min(1, (progScreenTimer / 30));
@@ -7366,7 +7447,7 @@ function injectGameById(gameId, options = {}) {
 
       const cx = canvas.width / 2;
       const lvl = progLevelData ? progLevelData.level : GlitchProgression.level;
-      const compact = isMobileDevice || canvas.height < 560 || canvas.width < 840;
+      const { compact, gap, cardW, cardH, startX, cardY } = perkCardLayout();
 
       ctx.textAlign = "center";
       ctx.shadowColor = "rgba(255,79,216,0.9)";
@@ -7384,13 +7465,6 @@ function injectGameById(gameId, options = {}) {
       ctx.font = "10px monospace";
       ctx.fillStyle = `rgba(200,255,255,${alpha * 0.5})`;
       ctx.fillText(compact ? "TAP A MODULE TO INSTALL" : "USE [1] [2] [3] TO SELECT  //  ENTER TO CONFIRM", cx, 102);
-
-      const cardW = Math.min(260, (canvas.width - 80) / 3);
-      const cardH = compact ? Math.max(118, Math.min(160, canvas.height - 158)) : 180;
-      const gap   = compact ? 8 : 18;
-      const totalW = cardW * 3 + gap * 2;
-      const startX = cx - totalW / 2;
-      const cardY  = compact ? 112 : canvas.height / 2 - cardH / 2 + 20;
 
       progPerkOptions.forEach((perk, i) => {
         const x = startX + i * (cardW + gap);
@@ -7449,8 +7523,10 @@ function injectGameById(gameId, options = {}) {
       const cx = canvas.width / 2;
       const cy = canvas.height / 2;
       const d  = progSummaryData;
-      const compact = isMobileDevice || canvas.height < 560 || canvas.width < 840;
-      const safeX = Math.max(18, Math.min(42, canvas.width * 0.045));
+      const compact = summaryIsCompact();
+      const safeX = summarySafeX();
+      // The touch buttons sit above the strip the home bar owns.
+      const buttonLift = compact ? Math.max(0, safeInsetBottom - 12) : 0;
 
       ctx.save();
 
@@ -7498,18 +7574,45 @@ function injectGameById(gameId, options = {}) {
       ctx.shadowBlur = 0;
 
       // ── 3. BREAKDOWN ──────────────────────────────────────────────────────
+      const tableHalfW = Math.min(120, canvas.width / 2 - safeX);
+      // What was unlocked. On a small screen the columns either side of the table
+      // belong to the Daily Glitch card and to the coin and achievement notices,
+      // so a line too long for the middle gives each item a line of its own.
+      const newCosmetics = d.newCosmetics || [];
+      const cosmeticNames = newCosmetics.length > 3
+        ? [`${newCosmetics.length} NEW COSMETICS`]
+        : newCosmetics.map(c => `${c.item.name} ${GlitchCosmetics.SLOT_INFO[c.slot].noun}${c.mastered ? " GOLD TRIM" : ""}`);
+      const cosmeticMaxW = compact ? tableHalfW * 2 + 16 : canvas.width - safeX * 2;
+      let cosmeticLines = cosmeticNames.length ? [`UNLOCKED: ${cosmeticNames.join("  ·  ")}`] : [];
+      ctx.font = `bold ${compact ? 11 : 13}px monospace`;
+      if (compact && cosmeticNames.length > 1 && ctx.measureText(cosmeticLines[0]).width > cosmeticMaxW) {
+        cosmeticLines = cosmeticNames.map((name, i) => (i === 0 ? `UNLOCKED: ${name}` : name));
+      }
       ctx.font = `${compact ? 10 : 11}px monospace`;
-      const reasons = Object.entries(d.breakdown || {});
-      const promptReserve = compact ? 76 : 60;
-      const cosmeticReserve = (d.newCosmetics || []).length ? 36 : 0;
+      let reasons = Object.entries(d.breakdown || {});
+      const promptReserve = compact ? 76 + buttonLift : 60;
+      const cosmeticReserve = cosmeticLines.length ? 36 + (cosmeticLines.length - 1) * 13 : 0;
       const dailyReserve = d.daily && !compact ? 38 : 0;   // on a phone it goes beside the table, not under it
       const levelReserve = (d.levelBefore !== d.levelAfter ? (compact ? 48 : 50) : 12) + cosmeticReserve + dailyReserve;
-      const availableRowsH = Math.max(72, canvas.height - (xpY + 24) - promptReserve - levelReserve);
+      const rowsRoom = canvas.height - (xpY + 24) - promptReserve - levelReserve;
+      if (compact) {
+        // A full match earns XP ten different ways. Where that many rows would run
+        // into the buttons, the biggest stay and the rest share one line.
+        const maxRows = Math.max(2, Math.floor(rowsRoom / 13));
+        if (reasons.length > maxRows) {
+          const kept = reasons.map((entry, i) => ({ entry, i }))
+            .sort((a, b) => b.entry[1] - a.entry[1] || a.i - b.i)
+            .slice(0, maxRows - 1)
+            .sort((a, b) => a.i - b.i)
+            .map((x) => x.entry);
+          const rest = reasons.filter((entry) => !kept.includes(entry));
+          reasons = kept.concat([[`${rest.length} more`, rest.reduce((sum, entry) => sum + entry[1], 0)]]);
+        }
+      }
       const rowH = compact
-        ? Math.max(14, Math.min(19, availableRowsH / Math.max(1, reasons.length)))
+        ? Math.max(13, Math.min(19, rowsRoom / Math.max(1, reasons.length)))
         : 21;
       const tableTop = compact ? xpY + 25 : cy - 40;
-      const tableHalfW = Math.min(120, canvas.width / 2 - safeX);
       reasons.forEach(([reason, amt], i) => {
         const ra = Math.min(1, Math.max(0, (progSummaryTimer - 28 - i * 5) / 18));
         if (ra <= 0) return;
@@ -7546,23 +7649,21 @@ function injectGameById(gameId, options = {}) {
       }
 
       // ── 4b. NEW COSMETICS (if any) ────────────────────────────────────────
-      const newCosmetics = d.newCosmetics || [];
-      if (newCosmetics.length) {
+      if (cosmeticLines.length) {
         const ca = Math.min(1, Math.max(0, (progSummaryTimer - 58 - reasons.length * 5) / 20));
         const cosY = afterTable + (d.levelBefore !== d.levelAfter ? 64 : 22);
-        const names = newCosmetics.length > 3
-          ? `${newCosmetics.length} NEW COSMETICS`
-          : newCosmetics.map(c => `${c.item.name} ${GlitchCosmetics.SLOT_INFO[c.slot].noun}${c.mastered ? " GOLD TRIM" : ""}`).join("  ·  ");
         ctx.textAlign = "center";
         ctx.shadowColor = "rgba(255,79,216,0.9)";
         ctx.shadowBlur = 10 * ca;
         ctx.font = `bold ${compact ? 11 : 13}px monospace`;
         ctx.fillStyle = `rgba(255,143,216,${ca})`;
-        ctx.fillText(`UNLOCKED: ${names}`, cx, cosY, canvas.width - safeX * 2);
+        cosmeticLines.forEach((line, i) => ctx.fillText(line, cx, cosY + i * 13, cosmeticMaxW));
         ctx.shadowBlur = 0;
         ctx.font = `${compact ? 9 : 10}px monospace`;
         ctx.fillStyle = `rgba(255,225,160,${ca * 0.7})`;
-        ctx.fillText("EQUIP IT FROM THE STORE", cx, cosY + 16);
+        // The hint is the first thing to go where the shortest screens run out of room.
+        const hintY = cosY + 16 + (cosmeticLines.length - 1) * 13;
+        if (!compact || hintY < canvas.height - 54 - buttonLift - 6) ctx.fillText("EQUIP IT FROM THE STORE", cx, hintY);
       }
 
       // ── 4c. DAILY GLITCH (iPhone app) ─────────────────────────────────────
@@ -7617,7 +7718,7 @@ function injectGameById(gameId, options = {}) {
         ctx.textAlign = "center";
         if (compact) {
           const gap = 10;
-          const buttonY = canvas.height - 54;
+          const buttonY = canvas.height - 54 - buttonLift;
           const buttonH = 38;
           const buttonW = (canvas.width - safeX * 2 - gap) / 2;
           const drawTouchButton = (x, label, color, fill) => {
@@ -10821,6 +10922,7 @@ function injectGameById(gameId, options = {}) {
     let showPaddlesThisFrame = true;
 
     function render() {
+      dockMatchEndNotices();
       const isMatrix = currentArenaId === "matrix";
       const showGameplayHud = currentScreen === "game" && !isPaused && !gameOver && !progScreen;
       hud.style.display = showGameplayHud ? "block" : "none";
@@ -11746,6 +11848,34 @@ function injectGameById(gameId, options = {}) {
       "box-shadow:0 0 26px rgba(255,209,102,.28)", "color:#fff"
     ].join(";");
     achievementToast.innerHTML = `<div style="flex:none;width:38px;height:38px;display:grid;place-items:center;border-radius:10px;background:rgba(255,209,102,.14);color:#ffd166;"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4Z"/><path d="M7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3"/></svg></div><div style="min-width:0;"><div style="font:bold 9px monospace;letter-spacing:.2em;color:#ffd166;">ACHIEVEMENT UNLOCKED</div><div class="gp-ach-name" style="font:bold 15px monospace;letter-spacing:.06em;"></div><div class="gp-ach-desc" style="font:10.5px/1.4 monospace;color:rgba(235,245,255,.7);"></div></div>`;
+    // Top centre, under the coin banner when there is one; beside the match
+    // summary on a small screen (see summaryNoticeColumn).
+    function placeAchievementToast(shown) {
+      const col = summaryNoticeColumn();
+      const coin = overlay.querySelector(".gp-coin-reward");
+      const coinRect = coin && coin.getBoundingClientRect();
+      const overlayTop = overlay.getBoundingClientRect().top;
+      // Beside the summary the card is measured where it rests, not mid-slide.
+      const below = !coinRect || !coinRect.height ? 0
+        : col ? coin.offsetTop + coin.offsetHeight + 8
+        : Math.round(coinRect.bottom - overlayTop + 10);
+      const narrow = !!col && col.width < 150;   // the smallest iPhone screens
+      const words = achievementToast.lastChild;
+      const t = achievementToast.style;
+      t.left = col ? "auto" : "50%";
+      t.right = col ? `${col.right}px` : "auto";
+      t.width = col ? `${col.width}px` : "";
+      t.maxWidth = col ? "none" : "min(460px,90vw)";
+      t.padding = col ? "8px 10px 8px 8px" : "10px 18px 10px 12px";
+      t.gap = col ? "8px" : "12px";
+      t.top = below ? `${below}px` : col ? `${col.top}px` : "max(18px, env(safe-area-inset-top))";
+      t.transform = `translate(${col ? "0" : "-50%"},${shown ? "0" : "-140%"})`;
+      achievementToast.firstChild.style.display = col && col.width < 190 ? "none" : "grid";
+      words.firstChild.style.font = narrow ? "bold 7.5px monospace" : "bold 9px monospace";
+      words.firstChild.style.letterSpacing = narrow ? ".06em" : ".2em";
+      words.children[1].style.fontSize = narrow ? "11px" : col ? "12px" : "15px";
+      words.children[2].style.font = narrow ? "9px/1.3 monospace" : "10.5px/1.4 monospace";
+    }
     const achievementQueue = [];
     let achievementToastBusy = false;
     function showNextAchievement() {
@@ -11762,17 +11892,13 @@ function injectGameById(gameId, options = {}) {
         achievementToast.querySelector(".gp-ach-desc").textContent = names.slice(0, 3).join(" · ") + (names.length > 3 ? ` + ${names.length - 3} more` : "");
       }
       // Sit below the "+10 COINS" banner when it's on screen.
-      const coin = overlay.querySelector(".gp-coin-reward");
-      const coinRect = coin && coin.getBoundingClientRect();
-      const overlayTop = overlay.getBoundingClientRect().top;
-      achievementToast.style.top = coinRect && coinRect.height ? `${Math.round(coinRect.bottom - overlayTop + 10)}px` : "max(18px, env(safe-area-inset-top))";
       achievementToast.style.opacity = "1";
-      achievementToast.style.transform = "translate(-50%,0)";
+      placeAchievementToast(true);
       try { pongAudio.achievement(); } catch (e) {}
       if (NativeHaptics) NativeHaptics.play("unlock");
       addTimer(setTimeout(() => {
         achievementToast.style.opacity = "0";
-        achievementToast.style.transform = "translate(-50%,-140%)";
+        placeAchievementToast(false);
         addTimer(setTimeout(() => { achievementToastBusy = false; showNextAchievement(); }, 420));
       }, 3600));
     }
@@ -14966,12 +15092,7 @@ function injectGameById(gameId, options = {}) {
         }
 
         if (progScreen === "perkSelect") {
-          const cardW = Math.min(260, (canvas.width - 80) / 3);
-          const cardH = Math.max(118, Math.min(160, canvas.height - 158));
-          const gap = 8;
-          const totalW = cardW * 3 + gap * 2;
-          const startX = canvas.width / 2 - totalW / 2;
-          const cardY = 112;
+          const { gap, cardW, cardH, startX, cardY } = perkCardLayout();
           if (ty >= cardY && ty <= cardY + cardH) {
             const index = Math.floor((tx - startX) / (cardW + gap));
             const cardX = startX + index * (cardW + gap);
